@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS creds.credentials;
+DROP SCHEMA IF EXISTS creds;
