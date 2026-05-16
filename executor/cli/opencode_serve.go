@@ -18,7 +18,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 
-	"github.com/sirus20x6/adamomaton-core/subprocess"
+	"github.com/sirus20x6/adamaton-core/subprocess"
 )
 
 // OpencodeServer manages a single long-lived `opencode serve` subprocess

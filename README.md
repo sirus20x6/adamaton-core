@@ -1,8 +1,8 @@
-# adamomaton-core
+# adamaton-core
 
-Shared Go foundation for every Adamomaton component. Bottom of the dep stack — owns no schemas, listens on no ports, talks to no network on its own.
+Shared Go foundation for every Adamaton component. Bottom of the dep stack — owns no schemas, listens on no ports, talks to no network on its own.
 
-Every other sub-repo's `go.mod` pins `github.com/sirus20x6/adamomaton-core`.
+Every other sub-repo's `go.mod` pins `github.com/sirus20x6/adamaton-core`.
 
 ## Layout
 
@@ -40,4 +40,4 @@ None. This module is library-only.
 
 ## Where this fits
 
-Imported by every other sub-repo in the umbrella (`adamomaton-knowledge`, `adamomaton-deepresearch`, `adamomaton-platform`, `adamomaton-delegator`, `adamomaton-evolve`). Has zero dependencies on them. See `docs/ARCHITECTURE.md` in the umbrella for the full DAG.
+Imported by every other sub-repo in the umbrella (`adamaton-knowledge`, `adamaton-deepresearch`, `adamaton-platform`, `adamaton-delegator`, `adamaton-evolve`). Has zero dependencies on them. See `docs/ARCHITECTURE.md` in the umbrella for the full DAG.

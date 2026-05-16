@@ -1,4 +1,4 @@
-# Agent instructions — adamomaton-core
+# Agent instructions — adamaton-core
 
 Shared library code consumed by every other sub-repo. Changes here ripple — be conservative with public APIs.
 

@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/sirus20x6/adamomaton-core/envutil"
-	"github.com/sirus20x6/adamomaton-core/types"
+	"github.com/sirus20x6/adamaton-core/envutil"
+	"github.com/sirus20x6/adamaton-core/types"
 )
 
 func TestDefaultConfig(t *testing.T) {

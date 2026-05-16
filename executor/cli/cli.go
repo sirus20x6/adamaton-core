@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sirus20x6/adamomaton-core/subprocess"
+	"github.com/sirus20x6/adamaton-core/subprocess"
 )
 
 // CLIExecutor spawns local agent CLIs (codex, gemini, opencode) as

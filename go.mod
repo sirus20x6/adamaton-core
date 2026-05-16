@@ -1,4 +1,4 @@
-module github.com/sirus20x6/adamomaton-core
+module github.com/sirus20x6/adamaton-core
 
 go 1.25.0
 

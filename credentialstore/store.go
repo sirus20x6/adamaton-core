@@ -38,8 +38,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sirupsen/logrus"
 
-	"github.com/sirus20x6/adamomaton-core/metrics"
-	"github.com/sirus20x6/adamomaton-core/pgutil"
+	"github.com/sirus20x6/adamaton-core/metrics"
+	"github.com/sirus20x6/adamaton-core/pgutil"
 )
 
 //go:embed migrations/*.sql

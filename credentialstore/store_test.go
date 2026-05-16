@@ -19,8 +19,8 @@ import (
 	"github.com/sirupsen/logrus"
 	logrustest "github.com/sirupsen/logrus/hooks/test"
 
-	"github.com/sirus20x6/adamomaton-core/metrics"
-	"github.com/sirus20x6/adamomaton-core/pgutil"
+	"github.com/sirus20x6/adamaton-core/metrics"
+	"github.com/sirus20x6/adamaton-core/pgutil"
 )
 
 // setTestKey installs a fresh random 32-byte key in the env var and resets
