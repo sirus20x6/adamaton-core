@@ -346,6 +346,7 @@ func goodOutcomeFor(job types.Job) types.AuditOutcome {
 	return types.AuditOutcome{
 		ID:          types.AuditID(fmt.Sprintf("audit-%s", job.ID)),
 		JobID:       job.ID,
+		Worker:      job.Worker,
 		Similarity:  1.0,
 		Pass:        true,
 		Severity:    0,
@@ -367,6 +368,7 @@ func badOutcomeFor(job types.Job, severity float64) types.AuditOutcome {
 	return types.AuditOutcome{
 		ID:          types.AuditID(fmt.Sprintf("audit-%s", job.ID)),
 		JobID:       job.ID,
+		Worker:      job.Worker,
 		Similarity:  sim,
 		Pass:        false,
 		Severity:    severity,
@@ -387,11 +389,8 @@ const soloReputationCap int64 = 100
 // buffer. Pool tier is held at the value provided at registration; the stub
 // does not auto-recompute on volume growth.
 //
-// Because v0 types.AuditOutcome carries JobID but not the worker NodeID,
-// the stub maintains a side-table (jobWorker) mapping JobID → worker so
-// OnAuditOutcome can attribute the rep delta to the right node. The
-// integration test populates this map via RegisterJobWorker before
-// submitting each job.
+// OnAuditOutcome reads the worker NodeID directly from outcome.Worker
+// (populated by the AuditEngine from job.Worker at audit time).
 type StubFederation struct {
 	mu sync.Mutex
 
@@ -400,7 +399,6 @@ type StubFederation struct {
 	endorsements map[types.NodeID]int64
 	reputations  map[types.NodeID]*types.Reputation
 	events       []types.TelemetryEvent
-	jobWorker    map[types.JobID]types.NodeID
 
 	// poolCounter monotonically increases across RegisterPool calls so
 	// PoolIDs are stable in tests even when wall clock resolution would
@@ -415,18 +413,7 @@ func NewStubFederation() *StubFederation {
 		nodePool:     make(map[types.NodeID]types.PoolID),
 		endorsements: make(map[types.NodeID]int64),
 		reputations:  make(map[types.NodeID]*types.Reputation),
-		jobWorker:    make(map[types.JobID]types.NodeID),
 	}
-}
-
-// RegisterJobWorker tells the stub which worker should receive the reputation
-// delta from a future OnAuditOutcome(outcome) call for the given JobID.
-// This is a stub-only helper (not part of iface.FederationEngine); real
-// implementations track the worker through ledger lock state.
-func (s *StubFederation) RegisterJobWorker(jobID types.JobID, worker types.NodeID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.jobWorker[jobID] = worker
 }
 
 // RegisterPool creates a new pool owned by operator with the given params.
@@ -551,19 +538,15 @@ func (s *StubFederation) AddDonationCredit(node types.NodeID, verifiedValue type
 }
 
 // OnAuditOutcome adjusts EarnedScore: +1 on pass, -10 on fail (floored at 0).
-// The outcome carries only JobID, so the stub consults its jobWorker side-
-// table to find the worker. Callers must have invoked RegisterJobWorker for
-// outcome.JobID before this method is called; if the mapping is missing the
-// method is a no-op (the v0 stub prefers silent over panicking from inside
-// the orchestrator).
+// The worker is read from outcome.Worker (the AuditEngine sets this from
+// job.Worker at audit time). Empty worker is a no-op.
 func (s *StubFederation) OnAuditOutcome(outcome types.AuditOutcome) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	worker, ok := s.jobWorker[outcome.JobID]
-	if !ok {
+	if outcome.Worker == "" {
 		return nil
 	}
-	rep := s.repForLocked(worker)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rep := s.repForLocked(outcome.Worker)
 	if outcome.Pass {
 		rep.EarnedScore += 1
 		return nil
@@ -576,8 +559,9 @@ func (s *StubFederation) OnAuditOutcome(outcome types.AuditOutcome) error {
 }
 
 // ApplyAuditToWorker is a stub-only helper that lets callers attribute an
-// outcome to a specific worker without going through the jobWorker side-
-// table. Useful for unit tests that want to nudge reputation directly.
+// outcome to a specific worker explicitly, ignoring outcome.Worker. Useful
+// for unit tests that want to nudge reputation directly without constructing
+// a full outcome.
 func (s *StubFederation) ApplyAuditToWorker(worker types.NodeID, outcome types.AuditOutcome) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

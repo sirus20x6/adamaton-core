@@ -155,6 +155,7 @@ func (a *fakeAudit) makeOutcome(job types.Job) *types.AuditOutcome {
 	return &types.AuditOutcome{
 		ID:          types.AuditID("audit-" + string(job.ID)),
 		JobID:       job.ID,
+		Worker:      job.Worker,
 		Similarity:  1.0 - a.severity,
 		Pass:        a.pass,
 		Severity:    a.severity,
