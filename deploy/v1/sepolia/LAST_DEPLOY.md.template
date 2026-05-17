@@ -1,0 +1,73 @@
+# Last Base Sepolia deploy
+
+> Copy this template to `LAST_DEPLOY.md` after a successful
+> `deploy.sh` + `bootstrap.sh` cycle and fill in every field. Commit
+> alongside `addresses.json` on the same branch / PR.
+
+## Metadata
+
+- **Deploy date (UTC):** `YYYY-MM-DDTHH:MM:SSZ`
+- **Operator:** `<github handle>`
+- **Branch / PR:** `<branch name or PR URL>`
+- **Foundry version (`forge --version`):** `forge X.Y.Z`
+- **Go version (`go version`):** `go1.X.Y linux/amd64`
+
+## Addresses
+
+- **Deployer EOA:** `0x...`
+- **Gnosis Safe (upgrade authority + orchestrator multisig):** `0x...`
+- **Founder address (if separate from deployer):** `0x...`
+
+## Contracts (UUPS proxies)
+
+| Contract | Proxy address | Basescan link | Deploy tx |
+|----------|---------------|---------------|-----------|
+| Registry | `0x...` | https://sepolia.basescan.org/address/0x... | https://sepolia.basescan.org/tx/0x... |
+| Ledger | `0x...` | https://sepolia.basescan.org/address/0x... | https://sepolia.basescan.org/tx/0x... |
+| Federation | `0x...` | https://sepolia.basescan.org/address/0x... | https://sepolia.basescan.org/tx/0x... |
+| Audit | `0x...` | https://sepolia.basescan.org/address/0x... | https://sepolia.basescan.org/tx/0x... |
+
+## Bootstrap transactions
+
+- **Federation.bootstrapGenesis tx:** https://sepolia.basescan.org/tx/0x...
+- **Registry.mintIdentity tx:** https://sepolia.basescan.org/tx/0x...
+- **Federation.setPerClientCredit tx:** https://sepolia.basescan.org/tx/0x...
+- **Ledger.depositStake tx:** https://sepolia.basescan.org/tx/0x...
+
+## Bootstrap parameters
+
+(Copied from the `bootstrap.yaml` at deploy time. Record verbatim so
+the live state can be reproduced.)
+
+- **Founder premine EarnedScore:** `100`
+- **Founder premine DonatedVerified (wei):** `1000000000000000000` (1 ETH)
+- **Founder working stake (wei):** `1000000000000000000` (1 ETH)
+- **Per-node max credit (wei):** `5000000000000000` (0.005 ETH)
+- **Total exposure cap (wei):** `1000000000000000000` (1 ETH)
+- **Min identity-creation donation (wei):** `10000000000000000` (0.01 ETH; 2x per-node-max)
+- **Confirmation depth:** `10` blocks
+
+## Verification spot-checks (output of `cast call`)
+
+```
+$ cast call $REGISTRY "isMinted(address)(bool)" $FOUNDER --rpc-url $SEPOLIA_RPC
+<paste output>
+
+$ cast call $FEDERATION "reputations(address)(int256,uint256,int256,uint32)" $FOUNDER --rpc-url $SEPOLIA_RPC
+<paste output>
+
+$ cast call $LEDGER "getStake(address)(uint256,uint256)" $FOUNDER --rpc-url $SEPOLIA_RPC
+<paste output>
+```
+
+## Notes / anomalies
+
+- (e.g. verification failed for Audit; re-ran manually with `forge verify-contract`)
+- (e.g. RPC timed out twice; eventually succeeded on the public Alchemy endpoint)
+- (e.g. gas tip set to 0.5 gwei because mempool was congested)
+
+## Rollback / incident-response status
+
+- **Safe signers cold-stored?** yes / no
+- **Pause hook tested via Safe?** yes / no (note tx hash if yes)
+- **Upgrade dry-run executed?** yes / no
