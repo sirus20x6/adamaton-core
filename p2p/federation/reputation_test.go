@@ -68,7 +68,7 @@ func TestEffectiveReputationCap_PoolExtendsCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RegisterPool: %v", err)
 	}
-	if err := e.JoinPool(n, pool, []byte("attestation")); err != nil {
+	if err := e.JoinPoolAs(n, pool, []byte("attestation")); err != nil {
 		t.Fatalf("JoinPool: %v", err)
 	}
 
@@ -96,7 +96,7 @@ func TestEffectiveReputationCap_DonationBinds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RegisterPool: %v", err)
 	}
-	if err := e.JoinPool(n, pool, []byte("a")); err != nil {
+	if err := e.JoinPoolAs(n, pool, []byte("a")); err != nil {
 		t.Fatalf("JoinPool: %v", err)
 	}
 
@@ -124,7 +124,7 @@ func TestEffectiveReputationCap_PoolExitPreservesEarnedDropsEndorsement(t *testi
 	if err != nil {
 		t.Fatalf("RegisterPool: %v", err)
 	}
-	if err := e.JoinPool(n, pool, []byte("a")); err != nil {
+	if err := e.JoinPoolAs(n, pool, []byte("a")); err != nil {
 		t.Fatalf("JoinPool: %v", err)
 	}
 
@@ -140,7 +140,7 @@ func TestEffectiveReputationCap_PoolExitPreservesEarnedDropsEndorsement(t *testi
 		t.Fatalf("pre-leave cap = %d; want 300", cap)
 	}
 
-	if err := e.LeavePool(n); err != nil {
+	if err := e.LeavePoolAs(n); err != nil {
 		t.Fatalf("LeavePool: %v", err)
 	}
 
@@ -291,7 +291,7 @@ func TestSetPoolEndorsement_Validation(t *testing.T) {
 		t.Fatalf("expected error on node not in pool")
 	}
 
-	if err := e.JoinPool(n, pool, []byte("a")); err != nil {
+	if err := e.JoinPoolAs(n, pool, []byte("a")); err != nil {
 		t.Fatalf("JoinPool: %v", err)
 	}
 	if err := e.SetPoolEndorsement(pool, n, 50); err != nil {

@@ -40,10 +40,10 @@ func TestRegisterJoinLeave(t *testing.T) {
 
 	poolID := registerOK(t, e, op)
 
-	if err := e.JoinPool(a, poolID, validAttestation); err != nil {
+	if err := e.JoinPoolAs(a, poolID, validAttestation); err != nil {
 		t.Fatalf("JoinPool(alice): %v", err)
 	}
-	if err := e.JoinPool(b, poolID, validAttestation); err != nil {
+	if err := e.JoinPoolAs(b, poolID, validAttestation); err != nil {
 		t.Fatalf("JoinPool(bob): %v", err)
 	}
 
@@ -54,10 +54,10 @@ func TestRegisterJoinLeave(t *testing.T) {
 		t.Fatalf("PoolOf(bob) = (%q, %v), want (%q, true)", id, ok, poolID)
 	}
 
-	if err := e.LeavePool(a); err != nil {
+	if err := e.LeavePoolAs(a); err != nil {
 		t.Fatalf("LeavePool(alice): %v", err)
 	}
-	if err := e.LeavePool(b); err != nil {
+	if err := e.LeavePoolAs(b); err != nil {
 		t.Fatalf("LeavePool(bob): %v", err)
 	}
 
@@ -103,17 +103,17 @@ func TestJoinAlreadyInPool(t *testing.T) {
 	pool1 := registerOK(t, e, op1)
 	pool2 := registerOK(t, e, op2)
 
-	if err := e.JoinPool(node, pool1, validAttestation); err != nil {
+	if err := e.JoinPoolAs(node, pool1, validAttestation); err != nil {
 		t.Fatalf("first JoinPool: %v", err)
 	}
-	if err := e.JoinPool(node, pool2, validAttestation); err == nil {
+	if err := e.JoinPoolAs(node, pool2, validAttestation); err == nil {
 		t.Errorf("second JoinPool should error: node already in pool1")
 	}
 }
 
 func TestJoinUnknownPool(t *testing.T) {
 	e := New()
-	if err := e.JoinPool("alice", "pool-does-not-exist", validAttestation); err == nil {
+	if err := e.JoinPoolAs("alice", "pool-does-not-exist", validAttestation); err == nil {
 		t.Errorf("JoinPool with unknown pool should error")
 	}
 }
@@ -122,10 +122,10 @@ func TestJoinNilOrEmptyAttestation(t *testing.T) {
 	e := New()
 	pool := registerOK(t, e, "op-1")
 
-	if err := e.JoinPool("alice", pool, nil); err == nil {
+	if err := e.JoinPoolAs("alice", pool, nil); err == nil {
 		t.Errorf("JoinPool with nil attestation should error")
 	}
-	if err := e.JoinPool("alice", pool, []byte{}); err == nil {
+	if err := e.JoinPoolAs("alice", pool, []byte{}); err == nil {
 		t.Errorf("JoinPool with empty attestation should error")
 	}
 }
@@ -133,14 +133,14 @@ func TestJoinNilOrEmptyAttestation(t *testing.T) {
 func TestJoinEmptyNode(t *testing.T) {
 	e := New()
 	pool := registerOK(t, e, "op-1")
-	if err := e.JoinPool("", pool, validAttestation); err == nil {
+	if err := e.JoinPoolAs("", pool, validAttestation); err == nil {
 		t.Errorf("JoinPool with empty node should error")
 	}
 }
 
 func TestLeaveNotInPool(t *testing.T) {
 	e := New()
-	if err := e.LeavePool("nobody"); err == nil {
+	if err := e.LeavePoolAs("nobody"); err == nil {
 		t.Errorf("LeavePool for unpooled node should error")
 	}
 }
@@ -156,7 +156,7 @@ func TestGetPoolMembersIsCopy(t *testing.T) {
 	e := New()
 	op := types.NodeID("op-1")
 	pool := registerOK(t, e, op)
-	if err := e.JoinPool("alice", pool, validAttestation); err != nil {
+	if err := e.JoinPoolAs("alice", pool, validAttestation); err != nil {
 		t.Fatalf("JoinPool: %v", err)
 	}
 
@@ -262,7 +262,7 @@ func TestLeavePoolClearsEndorsement(t *testing.T) {
 	alice := types.NodeID("alice")
 
 	pool := registerOK(t, e, op)
-	if err := e.JoinPool(alice, pool, validAttestation); err != nil {
+	if err := e.JoinPoolAs(alice, pool, validAttestation); err != nil {
 		t.Fatalf("JoinPool: %v", err)
 	}
 
@@ -271,7 +271,7 @@ func TestLeavePoolClearsEndorsement(t *testing.T) {
 	e.endorsements[alice] = 50
 	e.mu.Unlock()
 
-	if err := e.LeavePool(alice); err != nil {
+	if err := e.LeavePoolAs(alice); err != nil {
 		t.Fatalf("LeavePool: %v", err)
 	}
 

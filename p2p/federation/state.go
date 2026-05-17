@@ -1,11 +1,18 @@
 package federation
 
 import (
+	"errors"
 	"sync"
 
 	"github.com/sirus20x6/adamaton-core/p2p/iface"
 	"github.com/sirus20x6/adamaton-core/p2p/types"
 )
+
+// ErrIdentityUnbound is returned by methods that operate on the engine's
+// bound identity (JoinPool, LeavePool, SetPerClientCredit) when no
+// identity has been set. Tests should call SetIdentity, or use the *As
+// helpers that take an explicit node.
+var ErrIdentityUnbound = errors.New("federation engine identity not bound; call SetIdentity or use *As helpers")
 
 // SoloCap is the maximum EarnedScore a solo (non-pooled) node can apply
 // toward its effective reputation cap. Pooled nodes can exceed this via
@@ -41,8 +48,16 @@ type reputationRecord struct {
 
 // Engine is the in-memory FederationEngine implementation. Construct with
 // New(). All methods are safe for concurrent use.
+//
+// v1.0 tightening: methods that the on-chain contract attributes to
+// msg.sender (JoinPool, LeavePool, SetPerClientCredit) no longer take
+// a `node`/`client` arg. The engine resolves them against its bound
+// identity. Tests that seed many nodes from one engine should use the
+// *As helpers.
 type Engine struct {
 	mu sync.RWMutex
+
+	identity types.NodeID
 
 	// Pool registry
 	pools      map[types.PoolID]*poolRecord
@@ -77,6 +92,15 @@ func New() *Engine {
 		totalExposure:  make(map[types.NodeID]types.Gwei),
 		events:         make([]types.TelemetryEvent, 0, 64),
 	}
+}
+
+// SetIdentity binds the engine to a node. JoinPool / LeavePool /
+// SetPerClientCredit (the iface methods the on-chain contract attributes
+// to msg.sender) resolve against this identity.
+func (e *Engine) SetIdentity(node types.NodeID) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.identity = node
 }
 
 // Compile-time check that *Engine satisfies the FederationEngine contract.

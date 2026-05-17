@@ -16,11 +16,26 @@ type creditPolicy struct {
 }
 
 // SetPerClientCredit installs or replaces the credit policy for the
-// caller-identified client (publisher). The contract enforces
+// engine's bound identity (publisher). The contract enforces
 // `perNodeMax * 2 <= minIdentityCreationDonation` on-chain via the
 // Federation.sol Sybil-floor rule; this in-memory engine accepts any
 // non-negative values that satisfy `perNodeMax <= totalExposure`.
-func (e *Engine) SetPerClientCredit(client types.NodeID, perNodeMax types.Gwei, totalExposure types.Gwei) error {
+//
+// Errors if no identity is bound — use SetIdentity first or call
+// SetPerClientCreditAs.
+func (e *Engine) SetPerClientCredit(perNodeMax types.Gwei, totalExposure types.Gwei) error {
+	e.mu.RLock()
+	id := e.identity
+	e.mu.RUnlock()
+	if id == "" {
+		return ErrIdentityUnbound
+	}
+	return e.SetPerClientCreditAs(id, perNodeMax, totalExposure)
+}
+
+// SetPerClientCreditAs installs a credit policy for a specific publisher.
+// Test-only helper; not part of the iface.
+func (e *Engine) SetPerClientCreditAs(client types.NodeID, perNodeMax types.Gwei, totalExposure types.Gwei) error {
 	if perNodeMax < 0 || totalExposure < 0 {
 		return fmt.Errorf("federation: credit policy values must be non-negative, got perNodeMax=%d totalExposure=%d", perNodeMax, totalExposure)
 	}

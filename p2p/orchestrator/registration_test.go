@@ -63,7 +63,7 @@ func TestRegistration_EndToEnd_OnAnvil(t *testing.T) {
 	//   9. orc := &Orchestrator{Ledger: ledger, Audit: audit, Federation: fed, Provider: provider, Config: DefaultConfig()}
 	//
 	//  10. newNode := generateKey(t); fundFromFounder(t, anvil.RPC, newNode, 0.1ETH)
-	//  11. ledger.DepositStake(newNode, 0.01ETH) // donation amount
+	//  11. ledger.DepositStakeAs(newNode, 0.01ETH) // donation amount
 	//  12. job := regJob("reg-anvil-1", newNode, 0.01ETH)
 	//  13. out, err := orc.Submit(job)
 	//      assert err == nil
@@ -109,7 +109,7 @@ func TestRegistration_EndToEnd_InMemory(t *testing.T) {
 	const donation = 10 * types.USDC
 
 	// 1. New node deposits the donation amount.
-	if err := ledger.DepositStake(newNode, donation); err != nil {
+	if err := ledger.DepositStakeAs(newNode, donation); err != nil {
 		t.Fatalf("DepositStake: %v", err)
 	}
 
@@ -152,7 +152,7 @@ func TestRegistration_EndToEnd_InMemory(t *testing.T) {
 	//    fits under the solo reputation cap of 100 (USDC-equivalent).
 	//    Top up the worker's stake to cover the 10× lock requirement on
 	//    a 5 USDC job (= 50 USDC lock).
-	if err := ledger.DepositStake(newNode, 50*types.USDC); err != nil {
+	if err := ledger.DepositStakeAs(newNode, 50*types.USDC); err != nil {
 		t.Fatalf("DepositStake for paid job lock: %v", err)
 	}
 	const publisher = types.NodeID("integration-publisher")

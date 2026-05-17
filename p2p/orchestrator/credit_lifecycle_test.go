@@ -34,7 +34,7 @@ func TestSubmit_CreditCoversShortfall_CleanSettle(t *testing.T) {
 	f.repCap = 10 // worker rep cap = 10 USDC
 	publisher := types.NodeID("pub-1")
 	worker := types.NodeID("worker-cr-1")
-	if err := f.SetPerClientCredit(publisher, 200, 1_000); err != nil {
+	if err := f.SetPerClientCreditAs(publisher, 200, 1_000); err != nil {
 		t.Fatalf("SetPerClientCredit: %v", err)
 	}
 	// jobValueUSDC = 50; shortfall = 40
@@ -117,7 +117,7 @@ func TestSubmit_CreditExceedsPolicy_RejectsJob(t *testing.T) {
 	publisher := types.NodeID("pub-tight")
 	worker := types.NodeID("worker-tight")
 	// perNodeMax = 5 < shortfall = 40
-	if err := f.SetPerClientCredit(publisher, 5, 1_000); err != nil {
+	if err := f.SetPerClientCreditAs(publisher, 5, 1_000); err != nil {
 		t.Fatalf("SetPerClientCredit: %v", err)
 	}
 	job := pubWorkerJob("job-overpolicy", publisher, worker, 50*types.USDC)
@@ -147,7 +147,7 @@ func TestSubmit_CreditPartialSlash_PartialRepay(t *testing.T) {
 	f.repCap = 10
 	publisher := types.NodeID("pub-partial")
 	worker := types.NodeID("worker-partial")
-	if err := f.SetPerClientCredit(publisher, 200, 1_000); err != nil {
+	if err := f.SetPerClientCreditAs(publisher, 200, 1_000); err != nil {
 		t.Fatalf("SetPerClientCredit: %v", err)
 	}
 	a.audited = true
@@ -184,7 +184,7 @@ func TestSubmit_CreditFullSlash_NoRepay_DefaultedEvent(t *testing.T) {
 	f.repCap = 10
 	publisher := types.NodeID("pub-default")
 	worker := types.NodeID("worker-default")
-	if err := f.SetPerClientCredit(publisher, 200, 1_000); err != nil {
+	if err := f.SetPerClientCreditAs(publisher, 200, 1_000); err != nil {
 		t.Fatalf("SetPerClientCredit: %v", err)
 	}
 	a.audited = true
@@ -226,7 +226,7 @@ func TestSubmit_CreditSufficient_NoConsumption(t *testing.T) {
 	f.repCap = 1_000 // plenty
 	publisher := types.NodeID("pub-skip")
 	worker := types.NodeID("worker-skip")
-	if err := f.SetPerClientCredit(publisher, 200, 1_000); err != nil {
+	if err := f.SetPerClientCreditAs(publisher, 200, 1_000); err != nil {
 		t.Fatalf("SetPerClientCredit: %v", err)
 	}
 

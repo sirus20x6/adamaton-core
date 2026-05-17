@@ -134,7 +134,7 @@ func TestRealEngineIntegration(t *testing.T) {
 
 	for _, w := range workers {
 		// Stake covers ~33 jobs × 10 USDC lock; 1000 is comfortable.
-		if err := led.DepositStake(w, 1000*types.USDC); err != nil {
+		if err := led.DepositStakeAs(w, 1000*types.USDC); err != nil {
 			t.Fatalf("DepositStake(%s): %v", w, err)
 		}
 
@@ -174,7 +174,7 @@ func TestRealEngineIntegration(t *testing.T) {
 		}
 	}
 
-	preReserve := led.InsuranceReserve()
+	preReserve, _ := led.InsuranceReserve()
 
 	// --- run scenario -------------------------------------------------
 	const (
@@ -243,7 +243,7 @@ func TestRealEngineIntegration(t *testing.T) {
 	// tax on honest jobs (90 × 0.01 USDC) + 100 USDC from slashed stake
 	// (10 × 10 USDC). Be loose on the exact figure (rounding); just check
 	// it's in a sane band.
-	postReserve := led.InsuranceReserve()
+	postReserve, _ := led.InsuranceReserve()
 	reserveGrowth := postReserve - preReserve
 	if reserveGrowth < 50*types.USDC || reserveGrowth > 200*types.USDC {
 		t.Errorf("insurance reserve growth: got %d micro-USDC, want roughly 100 USDC ± noise",

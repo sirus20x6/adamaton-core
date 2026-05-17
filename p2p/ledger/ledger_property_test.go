@@ -71,7 +71,7 @@ func runConservationIteration(t *testing.T, rng *rand.Rand, iter, opsPerIter int
 	var totalDeposited types.Money
 	var totalWithdrawn types.Money
 	for _, n := range nodes {
-		if err := eng.DepositStake(n, preSeed); err != nil {
+		if err := eng.DepositStakeAs(n, preSeed); err != nil {
 			t.Fatalf("iter %d: pre-seed deposit for %s: %v", iter, n, err)
 		}
 		totalDeposited += preSeed
@@ -113,7 +113,7 @@ func runConservationIteration(t *testing.T, rng *rand.Rand, iter, opsPerIter int
 			opName = "Deposit"
 			n := randNode()
 			amt := randAmount()
-			if err := eng.DepositStake(n, amt); err != nil {
+			if err := eng.DepositStakeAs(n, amt); err != nil {
 				t.Errorf("iter %d step %d %s(%s, %d): unexpected err %v",
 					iter, step, opName, n, amt, err)
 				return
@@ -124,7 +124,7 @@ func runConservationIteration(t *testing.T, rng *rand.Rand, iter, opsPerIter int
 			opName = "Withdraw"
 			n := randNode()
 			amt := randAmount()
-			err := eng.WithdrawStake(n, amt)
+			err := eng.WithdrawStakeAs(n, amt)
 			switch {
 			case err == nil:
 				totalWithdrawn += amt
@@ -172,7 +172,7 @@ func runConservationIteration(t *testing.T, rng *rand.Rand, iter, opsPerIter int
 
 		case 4: // PayoutFromReserve
 			opName = "PayoutFromReserve"
-			reserve := eng.InsuranceReserve()
+			reserve, _ := eng.InsuranceReserve()
 			if reserve <= 0 {
 				continue
 			}
@@ -224,6 +224,7 @@ func totalSystemValue(t *testing.T, eng *ledger.LedgerEngine, nodes []types.Node
 		}
 	}
 	// PayoutFromReserve can target the same nodes; reserve is global.
-	total += eng.InsuranceReserve()
+	reserve, _ := eng.InsuranceReserve()
+	total += reserve
 	return total
 }
