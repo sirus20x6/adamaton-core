@@ -4,9 +4,11 @@
 #
 # Sequence (from docs/p2p-plan/v1-eth-foundation.md § "Bootstrap mechanics" Phase 1):
 #   1. Federation.bootstrapGenesis(founder, premineEarnedScore, premineDonatedWei)
-#   2. Registry.mintIdentity(founder, bytes32(0))   -- genesis bypass path
-#   3. Federation.setPerClientCredit(perNodeMaxWei, totalExposureWei)
-#   4. Ledger.depositStake() {value: workingStakeWei}
+#   2. Registry.grantRole(FEDERATION_ROLE, safe) — temp elevation
+#   3. Registry.mintIdentity(founder, bytes32(0))
+#   4. Registry.revokeRole(FEDERATION_ROLE, safe)
+#   5. Federation.setPerClientCredit(perNodeMaxWei, totalExposureWei)
+#   6. Ledger.depositStake() {value: workingStakeWei}
 #
 # Required env: SEPOLIA_RPC, FOUNDER_PRIVATE_KEY
 #
@@ -29,11 +31,23 @@ if ! command -v go >/dev/null 2>&1; then
     exit 1
 fi
 
-# Pre-check: Part C's bootstrap CLI must exist.
+# Pre-check: cast on PATH (needed to derive FOUNDER_ADDRESS from the key).
+if ! command -v cast >/dev/null 2>&1; then
+    echo "error: cast not found on PATH" >&2
+    echo "install Foundry: curl -L https://foundry.paradigm.xyz | bash && foundryup" >&2
+    exit 1
+fi
+
+# Pre-check: jq on PATH (we read addresses.json).
+if ! command -v jq >/dev/null 2>&1; then
+    echo "error: jq required to read addresses.json" >&2
+    echo "install via: apt install jq | brew install jq" >&2
+    exit 1
+fi
+
+# Pre-check: bootstrap CLI present.
 if [[ ! -d "${BOOTSTRAP_PKG}" ]]; then
-    echo "error: cmd/p2p-bootstrap not present; this script awaits Part C." >&2
-    echo "Missing: ${BOOTSTRAP_PKG}" >&2
-    echo "See docs/p2p-plan/v1.0-part-C-bootstrap.md." >&2
+    echo "error: cmd/p2p-bootstrap not present at ${BOOTSTRAP_PKG}" >&2
     exit 1
 fi
 
@@ -43,33 +57,52 @@ if [[ ! -f "${BOOTSTRAP_YAML}" ]]; then
     exit 1
 fi
 
-# Pre-check: addresses.json present and populated.
+# Pre-check: addresses.json present and populated with PROXY addresses.
 if [[ ! -f "${ADDRESSES_JSON}" ]]; then
     echo "error: ${ADDRESSES_JSON} missing; run deploy.sh first" >&2
     exit 1
 fi
-if command -v jq >/dev/null 2>&1; then
-    registry_addr=$(jq -r '.contracts.Registry // ""' "${ADDRESSES_JSON}")
-    if [[ -z "${registry_addr}" || "${registry_addr}" == "null" ]]; then
-        echo "error: Registry address empty in ${ADDRESSES_JSON}; run deploy.sh first" >&2
+REGISTRY_ADDRESS=$(jq -r '.contracts.Registry // ""' "${ADDRESSES_JSON}")
+LEDGER_ADDRESS=$(jq -r '.contracts.Ledger // ""' "${ADDRESSES_JSON}")
+FEDERATION_ADDRESS=$(jq -r '.contracts.Federation // ""' "${ADDRESSES_JSON}")
+for name_addr in "Registry=${REGISTRY_ADDRESS}" "Ledger=${LEDGER_ADDRESS}" "Federation=${FEDERATION_ADDRESS}"; do
+    name="${name_addr%%=*}"
+    addr="${name_addr#*=}"
+    if [[ -z "${addr}" || "${addr}" == "null" ]]; then
+        echo "error: ${name} address empty in ${ADDRESSES_JSON}; run deploy.sh first" >&2
         exit 1
     fi
+done
+
+# Derive FOUNDER_ADDRESS from the private key. BootstrapGenesis.s.sol reads
+# it from env via vm.envAddress; cast handles the secp256k1 -> address
+# derivation without us hardcoding a Go helper.
+FOUNDER_ADDRESS=$(cast wallet address --private-key "${FOUNDER_PRIVATE_KEY}")
+if [[ -z "${FOUNDER_ADDRESS}" ]]; then
+    echo "error: failed to derive founder address from FOUNDER_PRIVATE_KEY" >&2
+    exit 1
 fi
 
 cd "${CORE_DIR}"
 
-# Hand-off to the Go CLI. Flags here match the documented Part C surface;
-# if Part C lands additional flags (e.g. --gas-tip, --confirmations), wire
-# them through as additional optional pass-throughs.
-#
-# TODO(part-c): confirm that --key-env, --rpc, --addresses, --config match
-# the final cmd/p2p-bootstrap genesis flag shape once Part C merges.
-echo ">> Driving founder-genesis Phase 1 against Base Sepolia..."
-GOWORK=off go run ./cmd/p2p-bootstrap genesis \
-    --config "${BOOTSTRAP_YAML}" \
-    --rpc "${SEPOLIA_RPC}" \
-    --key-env FOUNDER_PRIVATE_KEY \
-    --addresses "${ADDRESSES_JSON}"
+echo ">> Driving founder-genesis Phase 1 (chain id from bootstrap.yaml)..."
+echo ">> founder=${FOUNDER_ADDRESS}"
+echo ">> registry=${REGISTRY_ADDRESS}  ledger=${LEDGER_ADDRESS}  federation=${FEDERATION_ADDRESS}"
+
+# The CLI surfaces --config + --rpc + --key-file. Founder.key_env in YAML
+# tells it which env var to read the key from; FOUNDER_PRIVATE_KEY is the
+# canonical name. Contract addresses + founder address are forwarded to
+# forge via os.Environ() since the YAML schema doesn't model them.
+GOWORK=off \
+    REGISTRY_ADDRESS="${REGISTRY_ADDRESS}" \
+    LEDGER_ADDRESS="${LEDGER_ADDRESS}" \
+    FEDERATION_ADDRESS="${FEDERATION_ADDRESS}" \
+    FOUNDER_ADDRESS="${FOUNDER_ADDRESS}" \
+    FOUNDER_PRIVATE_KEY="${FOUNDER_PRIVATE_KEY}" \
+    P2P_BOOTSTRAP_FOUNDER="${FOUNDER_ADDRESS}" \
+    go run ./cmd/p2p-bootstrap genesis \
+        --config "${BOOTSTRAP_YAML}" \
+        --rpc "${SEPOLIA_RPC}"
 
 echo ""
 echo ">> Founder-genesis complete. Verify with the cast snippets in deploy/v1/sepolia/README.md."

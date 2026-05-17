@@ -3,28 +3,29 @@
 Operator runbook for deploying the v1.0 Ethereum-on-Base contracts to the
 Base Sepolia testnet and driving founder-genesis Phase 1.
 
-> **Note:** these wrappers require Part A's `core/contracts/` tree
-> (`script/DeploySepolia.s.sol` and the Solidity sources for Registry,
-> Ledger, Federation, and Audit). Part A has not yet merged. Until then,
-> `deploy.sh` will exit early with a clear "Part A's contracts not
-> present" message. The bootstrap wrapper similarly needs Part C's
-> `cmd/p2p-bootstrap`. The README, scripts, and YAML are committed first
-> so the operator workflow is reviewable in isolation.
+> **Pre-flight:** before opening a PR that touches anything in this
+> directory, run `deploy/v1/sepolia/smoke-anvil.sh` — it stands up a
+> local Anvil, runs `deploy.sh` + `bootstrap.sh` end-to-end, and verifies
+> Registry / Federation / Ledger state via `cast`. Catches the kind of
+> impl-vs-proxy parser / CLI-flag-shape bugs that public-testnet runs
+> would otherwise burn faucet ETH on.
 
 ## Prerequisites
 
-1. **Foundry** installed and on `PATH`. `forge --version` should print a
-   version. Install via `curl -L https://foundry.paradigm.xyz | bash`
-   then `foundryup`.
-2. **`jq`** installed. The deploy script uses it to slice the Foundry
-   broadcast log; it will refuse to proceed without it.
-3. **Gnosis Safe** deployed on Base Sepolia. Create one via the official
+1. **Foundry** installed and on `PATH`. `forge --version`, `anvil
+   --version`, and `cast --version` should each print a version. Install
+   via `curl -L https://foundry.paradigm.xyz | bash` then `foundryup`.
+2. **`jq`** installed. Both `deploy.sh` and `bootstrap.sh` use it to
+   slice JSON; they refuse to proceed without it.
+3. **`go` 1.25+** on `PATH`. `bootstrap.sh` shells out to
+   `go run ./cmd/p2p-bootstrap genesis`.
+4. **Gnosis Safe** deployed on Base Sepolia. Create one via the official
    UI at https://app.safe.global (pick "Base Sepolia" from the network
    menu). Note its address — it becomes the upgrade authority on every
    UUPS proxy and the orchestrator multisig. See
    `docs/p2p-plan/v1-eth-foundation.md` § "Smart contract architecture"
    for the role this Safe plays.
-4. **Funded deployer EOA on Base Sepolia.** A throwaway key with ~0.5 ETH
+5. **Funded deployer EOA on Base Sepolia.** A throwaway key with ~0.5 ETH
    of test ETH is plenty for the initial deploy + a few bootstrap calls.
    Faucets:
    - https://www.alchemy.com/faucets/base-sepolia
@@ -147,11 +148,22 @@ the same doc, "Open questions" item 2.
 - **`forge: command not found`** — Foundry is not installed or not on
   `PATH`. Run `foundryup` (after the install one-liner above) and
   re-source your shell.
-- **`script/DeploySepolia.s.sol not present`** — Part A has not merged
-  yet. Wait for `core/contracts/script/DeploySepolia.s.sol` to exist or
-  rebase onto a branch that has it.
-- **`cmd/p2p-bootstrap not present`** — Part C has not merged yet. Same
-  remedy.
+- **`deploy script not present at .../DeploySepolia.s.sol`** — you are
+  probably on a branch that doesn't have Part A. Switch to `main` or a
+  branch rebased onto it.
+- **`AccessControlUnauthorizedAccount(..., 0x019f6193...)`** during
+  bootstrap — that role hash is `keccak256("GENESIS")`. The likely
+  cause is `addresses.json` containing impl addresses instead of proxy
+  addresses, which routes bootstrap calls at uninitialized contracts.
+  Re-run `deploy.sh` (post-fix it pairs impl → ERC1967Proxy correctly)
+  and confirm the addresses match the proxy CREATE entries in the
+  broadcast log.
+- **`config error: founder.address "" must be a 0x-prefixed 40-hex
+  address`** — `bootstrap.sh` is supposed to set
+  `P2P_BOOTSTRAP_FOUNDER` via `cast wallet address`. If you see this,
+  either `cast` failed silently or you're invoking the CLI directly;
+  set `P2P_BOOTSTRAP_FOUNDER=0x...` or edit `bootstrap.yaml`'s
+  `founder.address` field.
 - **`jq required to record addresses`** — install `jq` (`apt install
   jq`, `brew install jq`, etc.); the script will not synthesize JSON
   by hand.
