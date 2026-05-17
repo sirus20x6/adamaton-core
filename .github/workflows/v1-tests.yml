@@ -1,0 +1,102 @@
+name: v1 tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: v1-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: unit (vet + go test)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+          cache: true
+
+      - name: go vet
+        run: GOWORK=off go vet ./p2p/eth/... ./p2p/eth/testharness/...
+
+      - name: go test (unit)
+        run: GOWORK=off go test ./p2p/eth/... ./p2p/eth/testharness/... -count=1 -timeout 60s -v
+
+  anvil-integration:
+    name: anvil-integration (real-engine on local chain)
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+          cache: true
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Foundry sanity
+        run: |
+          forge --version
+          anvil --version
+          cast --version
+
+      - name: go test -tags integration (Anvil)
+        id: integration
+        continue-on-error: true
+        run: GOWORK=off go test -tags integration ./p2p/eth/... -count=1 -timeout 5m -v
+
+      - name: Integration status
+        run: |
+          echo "Integration step outcome: ${{ steps.integration.outcome }}"
+          if [ "${{ steps.integration.outcome }}" != "success" ]; then
+            echo "The integration test is expected to fail until Parts A/B/C land."
+            echo "See:"
+            echo "  - docs/p2p-plan/v1.0-part-A-contracts.md"
+            echo "  - docs/p2p-plan/v1.0-part-B-go-adapter.md"
+            echo "  - docs/p2p-plan/v1.0-part-C-bootstrap.md"
+            echo "  - docs/p2p-plan/v1.0-part-D-test-infra.md"
+          fi
+
+  foundry:
+    name: foundry (forge test)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Foundry sanity
+        run: |
+          forge --version
+          anvil --version
+          cast --version
+
+      - name: forge test
+        run: |
+          if [ -f core/contracts/foundry.toml ]; then
+            cd core/contracts
+            forge test -vvv
+          else
+            echo "Part A's contracts not present yet — skipping forge test."
+            exit 0
+          fi
