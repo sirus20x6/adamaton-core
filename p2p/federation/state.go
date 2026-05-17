@@ -53,6 +53,14 @@ type Engine struct {
 	reputations  map[types.NodeID]*reputationRecord
 	endorsements map[types.NodeID]int64
 
+	// Credit lines (v1.0). creditPolicies is indexed by creditor
+	// (publisher). debts is creditor → debtor → outstanding gwei.
+	// totalExposure mirrors the sum of a creditor's debts for O(1)
+	// exposure checks on ConsumeCredit.
+	creditPolicies map[types.NodeID]creditPolicy
+	debts          map[types.NodeID]map[types.NodeID]types.Gwei
+	totalExposure  map[types.NodeID]types.Gwei
+
 	// Telemetry
 	events []types.TelemetryEvent
 }
@@ -60,11 +68,14 @@ type Engine struct {
 // New returns a fresh FederationEngine with zero state.
 func New() *Engine {
 	return &Engine{
-		pools:        make(map[types.PoolID]*poolRecord),
-		nodeToPool:   make(map[types.NodeID]types.PoolID),
-		reputations:  make(map[types.NodeID]*reputationRecord),
-		endorsements: make(map[types.NodeID]int64),
-		events:       make([]types.TelemetryEvent, 0, 64),
+		pools:          make(map[types.PoolID]*poolRecord),
+		nodeToPool:     make(map[types.NodeID]types.PoolID),
+		reputations:    make(map[types.NodeID]*reputationRecord),
+		endorsements:   make(map[types.NodeID]int64),
+		creditPolicies: make(map[types.NodeID]creditPolicy),
+		debts:          make(map[types.NodeID]map[types.NodeID]types.Gwei),
+		totalExposure:  make(map[types.NodeID]types.Gwei),
+		events:         make([]types.TelemetryEvent, 0, 64),
 	}
 }
 
