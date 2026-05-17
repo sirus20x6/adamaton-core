@@ -59,7 +59,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "gridPos": {"h": 5, "w": 6, "x": 0, "y": 0},
+      "gridPos": {"h": 5, "w": 5, "x": 0, "y": 0},
       "targets": [
         {
           "refId": "A",
@@ -116,7 +116,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "gridPos": {"h": 5, "w": 6, "x": 6, "y": 0},
+      "gridPos": {"h": 5, "w": 5, "x": 5, "y": 0},
       "targets": [
         {
           "refId": "A",
@@ -163,7 +163,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "gridPos": {"h": 5, "w": 6, "x": 12, "y": 0},
+      "gridPos": {"h": 5, "w": 5, "x": 10, "y": 0},
       "targets": [
         {
           "refId": "A",
@@ -210,7 +210,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "gridPos": {"h": 5, "w": 6, "x": 18, "y": 0},
+      "gridPos": {"h": 5, "w": 5, "x": 15, "y": 0},
       "targets": [
         {
           "refId": "A",
@@ -246,6 +246,63 @@
               {"color": "red", "value": 1}
             ]
           }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "RPC Reachable",
+      "description": "adamaton_audit_rpc_reachable — 1 if the most recent HealthCheck reached the RPC, 0 otherwise. Flips red as soon as the next poll fails; correlates with the daemon's /health returning 503.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {"h": 5, "w": 4, "x": 20, "y": 0},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "adamaton_audit_rpc_reachable",
+          "legendFormat": "rpc",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "red", "value": null},
+              {"color": "green", "value": 1}
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {"text": "DOWN", "color": "red", "index": 0},
+                "1": {"text": "UP", "color": "green", "index": 1}
+              }
+            }
+          ]
         },
         "overrides": []
       }

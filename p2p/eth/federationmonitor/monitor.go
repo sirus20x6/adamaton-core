@@ -174,6 +174,8 @@ func New(client *eth.Client) *Monitor {
 		Namespace:                  "federationmonitor",
 		SecondsSinceLastMetricName: "adamaton_federation_seconds_since_last_event",
 		SecondsSinceLastMetricHelp: "Seconds since the most recent Federation event of any kind; -1 if none seen yet.",
+		RPCReachableMetricName:     "adamaton_federation_rpc_reachable",
+		RPCReachableMetricHelp:     "1 if the most recent HealthCheck reached the RPC, 0 otherwise.",
 	})
 	m := &Monitor{
 		base:        base,

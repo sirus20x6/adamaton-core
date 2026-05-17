@@ -21,8 +21,9 @@ type Base struct {
 	client    *eth.Client
 	namespace string
 
-	registry         *prometheus.Registry
-	secondsSinceLast prometheus.GaugeFunc
+	registry          *prometheus.Registry
+	secondsSinceLast  prometheus.GaugeFunc
+	rpcReachableGauge prometheus.GaugeFunc
 
 	// Lifecycle
 	startMu  sync.Mutex
@@ -68,6 +69,19 @@ type Config struct {
 
 	// SecondsSinceLastMetricHelp is the help text for that gauge.
 	SecondsSinceLastMetricHelp string
+
+	// RPCReachableMetricName is the canonical Prometheus name for the
+	// "RPC reachable" gauge (1 = up, 0 = down). audit-monitor uses
+	// "adamaton_audit_rpc_reachable", ledger uses
+	// "adamaton_ledger_rpc_reachable", federation uses
+	// "adamaton_federation_rpc_reachable".
+	//
+	// If empty, the gauge is not registered — preserves backward
+	// compatibility for tests that constructed a Base without it.
+	RPCReachableMetricName string
+
+	// RPCReachableMetricHelp is the help text for the rpc_reachable gauge.
+	RPCReachableMetricHelp string
 }
 
 // NewBase returns a Base for a monitor. The constructor never touches
@@ -86,6 +100,20 @@ func NewBase(cfg Config) *Base {
 		Help: cfg.SecondsSinceLastMetricHelp,
 	}, b.SecondsSinceLastEvent)
 	b.registry.MustRegister(b.secondsSinceLast)
+	if cfg.RPCReachableMetricName != "" {
+		b.rpcReachableGauge = prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: cfg.RPCReachableMetricName,
+			Help: cfg.RPCReachableMetricHelp,
+		}, func() float64 {
+			b.stateMu.RLock()
+			defer b.stateMu.RUnlock()
+			if b.rpcReachable {
+				return 1
+			}
+			return 0
+		})
+		b.registry.MustRegister(b.rpcReachableGauge)
+	}
 	return b
 }
 

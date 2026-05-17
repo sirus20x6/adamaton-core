@@ -1,0 +1,552 @@
+{
+  "title": "Adamaton — Federation Monitor v1.0",
+  "uid": "adamaton-federation-monitor-v10",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "tags": ["adamaton", "v1.0", "federation"],
+  "timezone": "",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "timepicker": {
+    "refresh_intervals": ["10s", "30s", "1m", "5m", "15m", "30m", "1h", "2h"]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "hide": 0,
+        "current": {},
+        "refresh": 1,
+        "label": "Prometheus datasource",
+        "description": "Prometheus that scrapes the federation-monitor /metrics endpoint."
+      },
+      {
+        "name": "daemon_url",
+        "type": "textbox",
+        "query": "http://localhost:9276",
+        "current": {
+          "selected": false,
+          "text": "http://localhost:9276",
+          "value": "http://localhost:9276"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "http://localhost:9276",
+            "value": "http://localhost:9276"
+          }
+        ],
+        "hide": 0,
+        "label": "Daemon URL",
+        "description": "Base URL of the federation-monitor daemon for the quicklinks panel (default localhost:9276)."
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Seconds since last federation event",
+      "description": "Time since the most recent Federation event (CreditExtended, CreditRepaid, DonationCredited, RepUpdated, IdentityBurned, PoolRegistered, PoolJoined, PoolLeft) was observed on chain. -1 (rendered as 'no data') means none seen since startup. Red at >=1800s (30m): trips the RUNBOOK-FEDERATION seconds_since_last_event alarm.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {"h": 5, "w": 6, "x": 0, "y": 0},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "adamaton_federation_seconds_since_last_event",
+          "legendFormat": "seconds",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 600},
+              {"color": "red", "value": 1800}
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {"text": "no data", "color": "text", "index": 0}
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Identity burns (total)",
+      "description": "adamaton_federation_identity_burns_total — cumulative count of IdentityBurned events observed. Identity burns are rare and serious; any non-zero increment should be reviewed against the RUNBOOK-FEDERATION 'identity burn' alarm.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {"h": 5, "w": 6, "x": 6, "y": 0},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "adamaton_federation_identity_burns_total",
+          "legendFormat": "burns",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": 1}
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Reputation updates (per min, 5m rate)",
+      "description": "rate(adamaton_federation_reputation_updates_total[5m]) * 60 — RepUpdated events per minute. This is the audit→federation bridge's heartbeat. A persistent zero while audit outcomes are firing trips the 'no RepUpdated events but audits are firing' alarm.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {"h": 5, "w": 6, "x": 12, "y": 0},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(adamaton_federation_reputation_updates_total[5m]) * 60",
+          "legendFormat": "rep updates/min",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "blue", "value": null}
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Pool leaves (per hour, 1h rate)",
+      "description": "rate(adamaton_federation_pool_leaves_total[1h]) * 3600 — pool-leave events per hour. A sustained imbalance vs joins is the 'pool exodus' alarm.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {"h": 5, "w": 6, "x": 18, "y": 0},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(adamaton_federation_pool_leaves_total[1h]) * 3600",
+          "legendFormat": "leaves/hr",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 1},
+              {"color": "red", "value": 10}
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Credit extended (5m rate, wei/sec)",
+      "description": "rate(adamaton_federation_credit_extended_wei_total[5m]). Unit is wei/sec (note: 1 ETH = 1e18 wei; v1.0 DefaultGenesis sets per-node max credit policy at 5e15 wei = 0.005 ETH). A sustained spike above ~1e16 wei/sec across the network trips the credit-storm alarm.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 5},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(adamaton_federation_credit_extended_wei_total[5m])",
+          "legendFormat": "extended wei/s"
+        }
+      ],
+      "options": {
+        "tooltip": {"mode": "multi", "sort": "none"},
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": ["last", "max"]}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisPlacement": "auto"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": 10000000000000000}
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "extended wei/s"},
+            "properties": [
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Credit repaid (5m rate, wei/sec)",
+      "description": "rate(adamaton_federation_credit_repaid_wei_total[5m]). Unit is wei/sec. Under steady-state, extension and repayment should track each other over a job-cycle's worth of window; a persistent gap (extension >> repayment) drives outstanding exposure on credit lines.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 5},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(adamaton_federation_credit_repaid_wei_total[5m])",
+          "legendFormat": "repaid wei/s"
+        }
+      ],
+      "options": {
+        "tooltip": {"mode": "multi", "sort": "none"},
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": ["last", "max"]}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisPlacement": "auto"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null}
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "repaid wei/s"},
+            "properties": [
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Reputation activity (5m rate, RepUpdated/sec)",
+      "description": "rate(adamaton_federation_reputation_updates_total[5m]) — RepUpdated events per second. This is the heartbeat of the audit→federation rep bridge. A flat zero while the audit-monitor is firing OutcomePosted means the orchestrator's audit-outcome handler is no-op; see the RUNBOOK-FEDERATION 'no RepUpdated' alarm.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 13},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(adamaton_federation_reputation_updates_total[5m])",
+          "legendFormat": "rep updates/s"
+        }
+      ],
+      "options": {
+        "tooltip": {"mode": "multi", "sort": "none"},
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": ["last", "max"]}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cps",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisPlacement": "auto"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null}
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "rep updates/s"},
+            "properties": [
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Pool churn — joins vs leaves (5m rate)",
+      "description": "rate(adamaton_federation_pool_joins_total[5m]) and rate(adamaton_federation_pool_leaves_total[5m]) overlaid on the same panel. A persistent leaves > joins delta is the 'pool exodus' alarm; see RUNBOOK-FEDERATION 'pool registrations going to zero / pool sizes shrinking'.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 21},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(adamaton_federation_pool_joins_total[5m])",
+          "legendFormat": "joins/s"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(adamaton_federation_pool_leaves_total[5m])",
+          "legendFormat": "leaves/s"
+        }
+      ],
+      "options": {
+        "tooltip": {"mode": "multi", "sort": "none"},
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": ["last", "max"]}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cps",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisPlacement": "auto"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null}
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "joins/s"},
+            "properties": [
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "leaves/s"},
+            "properties": [
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "Total donations credited (cumulative, wei)",
+      "description": "adamaton_federation_donations_credited_wei_total — sum of all DonationCredited wei observed by the monitor. Counter; use the last value to read the running total. Unit displayed as 'short' because Grafana lacks a native wei unit (divide by 1e18 to read as ETH).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {"h": 5, "w": 24, "x": 0, "y": 29},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "adamaton_federation_donations_credited_wei_total",
+          "legendFormat": "donations (wei)",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "blue", "value": null}
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "type": "text",
+      "title": "Operator quicklinks",
+      "description": "Open the daemon's HTTP surfaces in the browser. Edit the $daemon_url template variable at the top of the dashboard to point at a different host.",
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 34},
+      "options": {
+        "mode": "markdown",
+        "code": {"language": "plaintext", "showLineNumbers": false, "showMiniMap": false},
+        "content": "### federation-monitor endpoints\n\n- [/credit_lines]($daemon_url/credit_lines) — JSON snapshot of outstanding credit positions (per creditor/debtor extended/repaid wei). See `RUNBOOK-FEDERATION.md` § 'high credit-extension burst' for the investigation flow.\n- [/credit_policies]($daemon_url/credit_policies) — JSON snapshot of per-creditor credit policies (perNodeMaxWei, totalExposureWei).\n- [/reputations]($daemon_url/reputations) — JSON snapshot of per-node reputation records (earnedScore, donatedVerified, poolEndorsement, defaultCount, burned).\n- [/pools]($daemon_url/pools) — JSON snapshot of operator pools with their member counts and tax_bps.\n- [/health]($daemon_url/health) — 200 iff the most recent RPC poll succeeded. Non-200 trips the 'RPC unreachable' alarm.\n- [/metrics]($daemon_url/metrics) — raw Prometheus exposition; this dashboard reads from your Prometheus scrape of this endpoint.\n\n**Runbook:** [`docs/RUNBOOK-FEDERATION.md`](../RUNBOOK-FEDERATION.md) — each alarm in the rules file deep-links to its section here.\n\nCurrent base URL: **$daemon_url** (override via the variable picker above).\n\nDefault listen addr is `localhost:9276`; if the daemon is behind a tunnel or a reverse proxy, set the variable to that public URL."
+      }
+    }
+  ],
+  "annotations": {
+    "list": []
+  },
+  "links": []
+}

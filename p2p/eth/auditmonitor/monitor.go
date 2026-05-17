@@ -88,6 +88,8 @@ func New(client *eth.Client) *Monitor {
 		Namespace:                  "auditmonitor",
 		SecondsSinceLastMetricName: "adamaton_audit_seconds_since_last_outcome",
 		SecondsSinceLastMetricHelp: "Seconds since the most recent OutcomePosted event; -1 if none seen yet.",
+		RPCReachableMetricName:     "adamaton_audit_rpc_reachable",
+		RPCReachableMetricHelp:     "1 if the most recent HealthCheck reached the RPC, 0 otherwise.",
 	})
 	m := &Monitor{
 		base:     base,

@@ -200,8 +200,9 @@ signer holds `VERIFIER_ROLE`.
 
 The `Audit` contract uses OpenZeppelin AccessControl; `VERIFIER_ROLE`
 can be revoked by an address holding `DEFAULT_ADMIN_ROLE`, which is the
-Gnosis Safe set at `initialize` time (`contracts/src/Audit.sol`, line
-~128: `_grantRole(DEFAULT_ADMIN_ROLE, safe)`).
+Gnosis Safe set at `initialize` time in `contracts/src/Audit.sol`
+(see the `_grantRole(DEFAULT_ADMIN_ROLE, safe_)` call inside
+`Audit.initialize`).
 
 1. From the Safe, call `Audit.revokeRole(VERIFIER_ROLE, <compromised
    founder address>)`. See the appendix for the `cast send` shape;
@@ -335,7 +336,21 @@ cast call "$AUDIT" \
 curl -fsS "http://$MON/health"
 curl -fsS "http://$MON/outcomes" | jq .
 curl -fsS "http://$MON/metrics" \
-  | grep -E '^adamaton_audit_(outcomes_total|challenges_total|seconds_since_last_outcome)'
+  | grep -E '^adamaton_audit_(outcomes_total|challenges_total|seconds_since_last_outcome|rpc_reachable)'
+
+# 11. Restart the daemon with backfill — recover in-memory snapshot
+#     after a restart by replaying events from a known block. The
+#     daemon's --from-block flag invokes Monitor.BackfillFrom before
+#     starting the live subscription. Pick fromBlock as the Audit
+#     contract's deploy block (one-shot recovery) or the daemon's
+#     last-known head pre-restart (incremental). FilterLogs works over
+#     plain HTTP — the WS-RPC requirement is Watch-only.
+audit-monitor \
+  --rpc "$RPC" \
+  --chain-id "$CHAIN_ID" \
+  --audit-address "$AUDIT" \
+  --http-addr 127.0.0.1:9275 \
+  --from-block <N>
 ```
 
 `cast` is part of [foundry](https://book.getfoundry.sh/); install with
