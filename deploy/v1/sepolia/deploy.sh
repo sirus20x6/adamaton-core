@@ -35,10 +35,14 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 # Pre-check: Part A's deploy script must exist.
-DEPLOY_SCRIPT="${CONTRACTS_DIR}/script/DeploySepolia.s.sol"
+# DEPLOY_SCRIPT_REL is overridable so smoke-anvil.sh can point at
+# DeployAnvil.s.sol against chain 31337. Operator runs leave it at the
+# default Sepolia target.
+DEPLOY_SCRIPT_REL="${DEPLOY_SCRIPT_REL:-script/DeploySepolia.s.sol}"
+CHAIN_ID="${CHAIN_ID:-84532}"
+DEPLOY_SCRIPT="${CONTRACTS_DIR}/${DEPLOY_SCRIPT_REL}"
 if [[ ! -f "${DEPLOY_SCRIPT}" ]]; then
-    echo "error: Part A's contracts not present; this script awaits Part A." >&2
-    echo "Missing: ${DEPLOY_SCRIPT}" >&2
+    echo "error: deploy script not present at ${DEPLOY_SCRIPT}" >&2
     echo "See docs/p2p-plan/v1.0-part-A-contracts.md." >&2
     exit 1
 fi
@@ -48,7 +52,7 @@ cd "${CONTRACTS_DIR}"
 # Build the forge invocation. We pass --verify only when an API key is set;
 # otherwise Foundry would warn about empty creds.
 FORGE_ARGS=(
-    script script/DeploySepolia.s.sol
+    script "${DEPLOY_SCRIPT_REL}"
     --rpc-url "${SEPOLIA_RPC}"
     --private-key "${DEPLOYER_KEY}"
     --broadcast
@@ -58,43 +62,58 @@ if [[ -n "${BASESCAN_API_KEY:-}" ]]; then
     FORGE_ARGS+=(--verify --etherscan-api-key "${BASESCAN_API_KEY}")
 fi
 
-echo ">> Deploying v1.0 contracts to Base Sepolia (chain id 84532)..."
+echo ">> Deploying v1.0 contracts via ${DEPLOY_SCRIPT_REL} (chain id ${CHAIN_ID})..."
 echo ">> SAFE_ADDRESS=${SAFE_ADDRESS}"
 SAFE_ADDRESS="${SAFE_ADDRESS}" forge "${FORGE_ARGS[@]}"
 
-# Parse the broadcast log. Base Sepolia is chain id 84532.
-CHAIN_ID=84532
-BROADCAST_JSON="${CONTRACTS_DIR}/broadcast/DeploySepolia.s.sol/${CHAIN_ID}/run-latest.json"
+# Parse the broadcast log. Script base name (e.g. DeploySepolia.s.sol) is
+# the directory key forge uses.
+SCRIPT_BASE=$(basename "${DEPLOY_SCRIPT_REL}")
+BROADCAST_JSON="${CONTRACTS_DIR}/broadcast/${SCRIPT_BASE}/${CHAIN_ID}/run-latest.json"
 if [[ ! -f "${BROADCAST_JSON}" ]]; then
     echo "error: broadcast log missing at ${BROADCAST_JSON}" >&2
     echo "forge may have failed silently; re-run with the output above for clues." >&2
     exit 1
 fi
 
-# Each Create transaction in the broadcast log has shape:
-#   { "transactionType": "CREATE", "contractName": "<name>",
-#     "contractAddress": "0x...", "hash": "0x..." }
-# We surface a four-key mapping for the contracts the docs name.
+# Deploy.s.sol emits 8 CREATE transactions in pairs:
+#   <Name>-impl, ERC1967Proxy, <Name>-impl, ERC1967Proxy, ...
+# We pair each impl with the immediately-following ERC1967Proxy and
+# record the PROXY address — that is the canonical entry point with
+# initialize()'d role state. Picking up the impl address would point
+# downstream callers (bootstrap.sh) at uninitialized contracts and
+# produce AccessControlUnauthorizedAccount(GENESIS) on first call.
 declare -a CONTRACTS=(Registry Ledger Federation Audit)
-addresses_map="{}"
-hashes_map="{}"
+pair_jq='
+  [.transactions[] | select(.transactionType=="CREATE" or .transactionType=="CREATE2")] as $cs
+  | reduce range(0; $cs | length) as $i (
+      {Registry:"",Ledger:"",Federation:"",Audit:""};
+      if $i > 0
+         and $cs[$i].contractName == "ERC1967Proxy"
+         and ($cs[$i-1].contractName as $n
+              | $n=="Registry" or $n=="Ledger" or $n=="Federation" or $n=="Audit")
+      then .[$cs[$i-1].contractName] = $cs[$i][$field]
+      else .
+      end
+    )
+'
+addresses_map=$(jq --arg field contractAddress "${pair_jq}" "${BROADCAST_JSON}")
+hashes_map=$(jq --arg field hash "${pair_jq}" "${BROADCAST_JSON}")
 for name in "${CONTRACTS[@]}"; do
-    addr=$(jq -r --arg n "${name}" \
-        '[.transactions[] | select(.transactionType=="CREATE" and .contractName==$n)] | last | .contractAddress // ""' \
-        "${BROADCAST_JSON}")
-    txh=$(jq -r --arg n "${name}" \
-        '[.transactions[] | select(.transactionType=="CREATE" and .contractName==$n)] | last | .hash // ""' \
-        "${BROADCAST_JSON}")
+    addr=$(jq -r --arg n "${name}" '.[$n] // ""' <<<"${addresses_map}")
     if [[ -z "${addr}" || "${addr}" == "null" ]]; then
-        echo "warn: no Create entry found for ${name} in broadcast log; address will be empty" >&2
+        echo "warn: no ${name}-impl → ERC1967Proxy pair found in broadcast log; address will be empty" >&2
     fi
-    addresses_map=$(jq --arg n "${name}" --arg a "${addr}" '. + {($n): $a}' <<<"${addresses_map}")
-    hashes_map=$(jq --arg n "${name}" --arg h "${txh}" '. + {($n): $h}' <<<"${hashes_map}")
 done
 
 deployed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+case "${CHAIN_ID}" in
+    84532) CHAIN_LABEL="base-sepolia" ;;
+    31337) CHAIN_LABEL="anvil-local" ;;
+    *)     CHAIN_LABEL="chain-${CHAIN_ID}" ;;
+esac
 jq -n \
-    --arg chain "base-sepolia" \
+    --arg chain "${CHAIN_LABEL}" \
     --argjson chain_id "${CHAIN_ID}" \
     --arg deployed_at "${deployed_at}" \
     --argjson tx_hashes "${hashes_map}" \
@@ -103,6 +122,6 @@ jq -n \
     > "${ADDRESSES_OUT}"
 
 echo ""
-echo ">> Sepolia deploy complete; addresses recorded to deploy/v1/sepolia/addresses.json"
+echo ">> Deploy complete (${CHAIN_LABEL}); addresses recorded to deploy/v1/sepolia/addresses.json"
 echo ">> Next: ./deploy/v1/sepolia/bootstrap.sh (drives founder-genesis Phase 1)"
 echo ">> Then: copy LAST_DEPLOY.md.template -> LAST_DEPLOY.md and fill in tx hashes."

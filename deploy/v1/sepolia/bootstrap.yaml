@@ -1,78 +1,71 @@
 # Founder-genesis Phase 1 parameters for Base Sepolia (v1.0).
 #
 # Consumed by `cmd/p2p-bootstrap genesis` via deploy/v1/sepolia/bootstrap.sh.
-# Values follow the "Suggested initial bootstrap parameters" table in
-# docs/p2p-plan/v1-eth-foundation.md (§ "Bootstrap mechanics" Phase 1).
+# Schema matches cmd/p2p-bootstrap/config.go; see also bootstrap.example.yaml
+# in the CLI package for field-level docs.
 #
-# UNITS
-# -----
-# All on-chain amounts are wei (the chain's smallest unit). Wei values are
-# encoded as quoted strings to keep precision across YAML's int64 limit
-# (1 ETH = 1e18 wei, which exceeds int64). The Go side translates between
-# wei (uint256) and the protocol's internal Gwei (int64) at the FFI
-# boundary; see v1-eth-foundation.md § "Asset and accounting model".
-#
-# Reputation / score values are plain integers.
+# Defaults follow v1-eth-foundation.md § "Suggested initial bootstrap
+# parameters". ETH amounts are decimal strings (no exponent notation, no more
+# than 18 fractional digits). All on-chain ETH is converted to wei by
+# EthToWei() at exec time.
 #
 # SYBIL RULE (enforced on-chain by Federation.sol)
 # ------------------------------------------------
-# MinIdentityCreationDonationWei >= 2 * PerNodeMaxCreditWei
-#
-# With the defaults below:
-#   PerNodeMaxCreditWei            = 5e15 wei   (0.005 ETH)
-#   MinIdentityCreationDonationWei = 1e16 wei   (0.01 ETH)
-# An attacker minting an identity at cost 0.01 ETH can extract at most
-# 0.005 ETH from a single client before the identity burns: net at least
-# -0.005 ETH per Sybil identity. If you raise per_node_max_credit_wei,
-# the contract auto-bumps the floor to 2x the new value -- you do not
-# need to (and must not) try to violate this from YAML.
+# min_identity_creation_donation_eth >= 2 * per_node_max_eth
+# With the defaults below: 0.01 >= 2 * 0.005 — satisfied.
 
-founder:
-  # The founder's Ethereum address. Derived at runtime from
-  # FOUNDER_PRIVATE_KEY by cmd/p2p-bootstrap; left out here so we don't
-  # commit the address into source control by accident.
-  #
-  # premine_earned_score: starts the founder with a positive EarnedScore
-  # so they can take small jobs from the genesis moment. v1-eth-foundation
-  # suggests 100.
-  premine_earned_score: 100
-
-  # premine_donated_verified_wei: the founder's "donation ceiling" -- the
-  # wei-equivalent of work they pre-validate. 1 ETH per the doc default.
-  premine_donated_verified_wei: "1000000000000000000"   # 1 ETH
-
-  # working_stake_wei: amount the founder deposits via Ledger.depositStake
-  # immediately after mintIdentity, to act as worker and auditor from t=0.
-  # Doc suggests 1-10 ETH; we ship 1 ETH (Sepolia faucet-realistic).
-  working_stake_wei: "1000000000000000000"              # 1 ETH
-
-credit_policy:
-  # Per-client credit-extension knobs (Federation.setPerClientCredit).
-  # These are *the founder acting as a client* -- they set the credit
-  # they will extend to debtor nodes.
-  #
-  # per_node_max_credit_wei: max simultaneous debt the founder will
-  # extend to any single debtor node. 0.005 ETH per the doc default.
-  per_node_max_credit_wei: "5000000000000000"           # 0.005 ETH
-
-  # total_exposure_wei: cap on the founder's aggregate outstanding credit
-  # across all debtors. 1 ETH per the doc default.
-  total_exposure_wei: "1000000000000000000"             # 1 ETH
-
-sybil:
-  # min_identity_creation_donation_wei: floor on the donation a new node
-  # must make to mint an identity. The contract enforces
-  # >= 2 * per_node_max_credit_wei; we encode it here so the value is
-  # explicit in the operator's config (and so the bootstrap CLI can
-  # validate it before sending a tx that would revert).
-  min_identity_creation_donation_wei: "10000000000000000"   # 0.01 ETH (= 2 x per_node_max_credit_wei)
-
-network:
-  # Chain id of the target network. Base Sepolia is 84532. The bootstrap
-  # CLI cross-checks against eth_chainId before sending any tx.
+chain:
+  # Defaulted to the public Base Sepolia RPC. bootstrap.sh overrides this
+  # at exec time with --rpc "$SEPOLIA_RPC" if the env var is set, so
+  # operators don't have to edit YAML to switch RPC providers.
+  rpc: "https://sepolia.base.org"
+  # 84532 is Base Sepolia. The CLI cross-checks against eth_chainId
+  # via its `status` subcommand if you want to verify before running.
   chain_id: 84532
 
-  # Confirmation depth before considering a tx final, per
-  # v1-eth-foundation § "Failure modes": Base claims fast finality but
-  # v1.0 conservatively waits 10+ blocks.
-  confirmation_blocks: 10
+founder:
+  # Founder EOA. bootstrap.sh sets FOUNDER_ADDRESS env from
+  # `cast wallet address --private-key "$FOUNDER_PRIVATE_KEY"` and the
+  # BootstrapGenesis.s.sol script reads it via vm.envAddress. Leave
+  # blank in source control; operators may fill it in for clarity.
+  address: ""
+  # Pick exactly one private-key source:
+  #   key_env  — name of an env var holding the 0x-hex key
+  #   key_file — path to a single-line file containing the 0x-hex key
+  # Operator runbook uses key_env so the key never lands on disk.
+  key_env: "FOUNDER_PRIVATE_KEY"
+
+genesis:
+  # Founder starts able to take small jobs (EarnedScore is signed but
+  # non-negative is enforced by the validator).
+  premine_earned_score: 100
+  # Founder's "donation ceiling" — the wei-equivalent of work they
+  # pre-validate. 1 ETH per the doc default.
+  premine_donated_eth: "1"
+  # Working stake deposited into Ledger.sol immediately after the
+  # identity NFT mints; lets the founder act as worker + auditor from
+  # t=0. Doc suggests 1–10 ETH; we ship 1 ETH (Sepolia-faucet-friendly).
+  working_stake_eth: "1"
+
+credit_policy:
+  # Per-client credit knobs (Federation.setPerClientCredit). These are
+  # the founder *as a creditor* — they set the credit they will extend
+  # to debtor nodes.
+  per_node_max_eth: "0.005"
+  total_exposure_eth: "1"
+
+network_params:
+  # The Sybil floor; must be >= 2 * per_node_max_eth per the contract.
+  min_identity_creation_donation_eth: "0.01"
+  # 1.00% network tax routed to the Safe.
+  network_tax_bps: 100
+  # Audit verifier-set size. 2 is the production default; smoke-anvil
+  # overrides with a temp YAML that sets this to 1 to match
+  # DeployAnvil.s.sol's quorum.
+  verifier_quorum: 2
+
+safe:
+  # Gnosis Safe address (deployed separately). Wired into proxies as
+  # the upgrade authority. Leave blank in source control; operators
+  # fill it in to match the deploy.sh SAFE_ADDRESS env var.
+  address: ""
