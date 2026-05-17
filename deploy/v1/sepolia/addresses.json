@@ -1,0 +1,17 @@
+{
+  "chain": "base-sepolia",
+  "chain_id": 84532,
+  "deployed_at": "",
+  "tx_hashes": {
+    "Registry": "",
+    "Ledger": "",
+    "Federation": "",
+    "Audit": ""
+  },
+  "contracts": {
+    "Registry": "",
+    "Ledger": "",
+    "Federation": "",
+    "Audit": ""
+  }
+}
