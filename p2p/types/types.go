@@ -1,10 +1,4 @@
-// Package types holds the shared types for the p2p compute network.
-//
-// LOCAL COPY (Part 3): These types are owned by Part 1's foundation work.
-// This file is a verbatim copy of the type contract from
-// docs/p2p-plan/01-contracts.md and exists so Part 3 (audit) can compile
-// before Part 1 lands. Replace via rebase once Part 1 ships
-// core/p2p/types/types.go on a shared branch.
+// Package types defines shared types for the P2P compute network. See docs/p2p-plan/01-contracts.md for the canonical contract.
 package types
 
 import "time"
@@ -80,6 +74,7 @@ type Reputation struct {
 type AuditOutcome struct {
 	ID          AuditID
 	JobID       JobID
+	Worker      NodeID // worker whose output was audited; AuditEngine populates from job.Worker
 	Verifiers   []NodeID
 	Similarity  float64 // 0..1 (1.0 = bit-exact)
 	Pass        bool

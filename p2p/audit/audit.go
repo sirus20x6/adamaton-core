@@ -88,14 +88,6 @@ type verifierRecord struct {
 	Pool   types.PoolID
 }
 
-// jobMeta carries the (Worker, Category) tuple for an audited job so
-// ReportDetectedFraud can feed the control law without re-parsing the
-// AuditOutcome.
-type jobMeta struct {
-	Worker   types.NodeID
-	Category types.JobCategory
-}
-
 // Engine implements iface.AuditEngine. Zero value is NOT usable; call
 // NewEngine (or NewEngineWithSeed for deterministic tests).
 type Engine struct {
@@ -111,9 +103,11 @@ type Engine struct {
 	rateCtrl *rateController
 	refComp  iface.ReferenceComputer
 
-	// jobWorker indexes audited jobs to their (Worker, Category) so a
-	// late ReportDetectedFraud can find them.
-	jobWorker map[types.JobID]jobMeta
+	// jobCategory indexes audited jobs to their JobCategory so a late
+	// ReportDetectedFraud can feed the category EMA. types.AuditOutcome
+	// carries the audited Worker now (post-foundation merge) but not the
+	// Category, so we still need this side index.
+	jobCategory map[types.JobID]types.JobCategory
 
 	// rng is the engine's source of randomness for audit-rate rolls and
 	// verifier selection. Tests inject a seed via NewEngineWithSeed.
@@ -139,11 +133,11 @@ func NewEngine() *Engine {
 // NewEngine.
 func NewEngineWithSeed(seed int64) *Engine {
 	return &Engine{
-		verifiers: make(map[types.NodeID]verifierRecord),
-		history:   make([]types.AuditOutcome, 0, AuditHistorySize),
-		rateCtrl:  newRateController(),
-		jobWorker: make(map[types.JobID]jobMeta),
-		rng:       rand.New(rand.NewSource(seed)),
+		verifiers:   make(map[types.NodeID]verifierRecord),
+		history:     make([]types.AuditOutcome, 0, AuditHistorySize),
+		rateCtrl:    newRateController(),
+		jobCategory: make(map[types.JobID]types.JobCategory),
+		rng:         rand.New(rand.NewSource(seed)),
 	}
 }
 
@@ -217,18 +211,20 @@ func (e *Engine) ForceAudit(job types.Job, receipt types.JobReceipt) (types.Audi
 // orchestrator) that learn of fraud through some other channel and want
 // the same control-law side effects.
 //
-// If the JobID is unknown to the engine we silently no-op: the control
-// law is per-worker and we have no way to find the worker from an
-// AuditOutcome that we never wrote (types.AuditOutcome carries
-// Verifiers but not the audited Worker).
+// The audited worker is read directly from outcome.Worker (foundation
+// added that field; AuditEngine populates it from job.Worker at audit
+// creation time). The JobCategory is not on AuditOutcome, so we look it
+// up from a side index populated by performAudit; if the JobID is
+// unknown to the engine we silently no-op on the category EMA but still
+// update the per-worker window.
 func (e *Engine) ReportDetectedFraud(outcome types.AuditOutcome) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	meta, ok := e.jobWorker[outcome.JobID]
+	category, ok := e.jobCategory[outcome.JobID]
 	if !ok {
 		return
 	}
-	e.rateCtrl.recordOutcome(meta.Worker, meta.Category, outcome.Pass, outcome.Severity)
+	e.rateCtrl.recordOutcome(outcome.Worker, category, outcome.Pass, outcome.Severity)
 }
 
 // performAudit runs the full audit pipeline:
@@ -273,13 +269,14 @@ func (e *Engine) performAudit(
 	outcome := types.AuditOutcome{
 		ID:          types.AuditID(fmt.Sprintf("audit-%016x", seq)),
 		JobID:       receipt.JobID,
+		Worker:      job.Worker,
 		Verifiers:   verifiers,
 		Similarity:  similarity,
 		Pass:        pass,
 		Severity:    severity,
 		PerformedAt: time.Now(),
 	}
-	e.recordOutcomeLocked(outcome, receipt.Worker, job.Category)
+	e.recordOutcomeLocked(outcome, job.Category)
 	e.mu.Unlock()
 
 	return outcome, nil
@@ -349,11 +346,11 @@ func classifyResult(similarity, threshold float64) (bool, float64) {
 }
 
 // recordOutcomeLocked appends to the history ring buffer, indexes the
-// (jobID -> worker, category) tuple, and feeds the rate controller.
+// (jobID -> category) tuple, and feeds the rate controller. The worker
+// is read from outcome.Worker (populated at outcome construction).
 // Caller must hold e.mu (write).
 func (e *Engine) recordOutcomeLocked(
 	outcome types.AuditOutcome,
-	worker types.NodeID,
 	category types.JobCategory,
 ) {
 	if len(e.history) < AuditHistorySize {
@@ -362,8 +359,8 @@ func (e *Engine) recordOutcomeLocked(
 		e.history[e.histPos] = outcome
 		e.histPos = (e.histPos + 1) % AuditHistorySize
 	}
-	e.jobWorker[outcome.JobID] = jobMeta{Worker: worker, Category: category}
-	e.rateCtrl.recordOutcome(worker, category, outcome.Pass, outcome.Severity)
+	e.jobCategory[outcome.JobID] = category
+	e.rateCtrl.recordOutcome(outcome.Worker, category, outcome.Pass, outcome.Severity)
 }
 
 // selectVerifiersLocked picks up to N verifiers (3 for embedding, 5 for

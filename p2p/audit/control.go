@@ -241,9 +241,9 @@ func (rc *rateController) perCategoryBump(category types.JobCategory) float64 {
 }
 
 // recordOutcome is the only mutator on the controller. The Engine layer
-// pulls the worker NodeID from its own per-job index before calling
-// this — types.AuditOutcome carries the verifiers but not the audited
-// worker, so we can't derive it from outcome alone.
+// passes the worker NodeID (now carried on outcome.Worker post-foundation
+// merge) and the JobCategory (still resolved by the Engine since the
+// outcome doesn't carry it) explicitly.
 //
 // Concurrency: caller (Engine) holds its mutex.
 func (rc *rateController) recordOutcome(
@@ -275,10 +275,10 @@ func (rc *rateController) recordOutcome(
 }
 
 // reportOutcome exists for interface symmetry with the AuditEngine
-// contract but is intentionally a no-op: types.AuditOutcome does not
-// carry the audited worker's NodeID, so the controller can't update its
-// per-node state from it. The Engine layer calls recordOutcome directly
-// with the worker resolved from its own job index.
+// contract but is intentionally a no-op at the controller layer: the
+// Engine layer calls recordOutcome directly with the JobCategory it
+// resolves from its own per-job index, and per-node state is keyed on
+// outcome.Worker (now on AuditOutcome post-foundation merge).
 func (rc *rateController) reportOutcome(outcome types.AuditOutcome) {
 	_ = outcome
 }
