@@ -30,6 +30,7 @@
 package audit
 
 import (
+	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"math"
@@ -117,28 +118,44 @@ type Engine struct {
 	// care about the absolute value as long as it's unique within a
 	// process lifetime.
 	nextSeq uint64
+
+	// v1.0 on-chain posting wiring. All fields are guarded by e.mu; they
+	// MAY be reconfigured at runtime (SetOnchainPoster) but in practice
+	// callers set them once at construction. See posting.go for the
+	// signing + dispatch path.
+	poster        iface.OnchainPoster
+	verifierKey   *ecdsa.PrivateKey
+	signer        SignerFunc     // overrides the default key-based signer
+	signingDomain *signingDomain // chainID + auditAddr for digest construction
+	warnFn        func(string, ...any)
 }
 
 // Verify the struct satisfies the locked interface at compile time.
 var _ iface.AuditEngine = (*Engine)(nil)
 
 // NewEngine returns an Engine seeded from the wall clock. Use
-// NewEngineWithSeed in tests that need determinism.
-func NewEngine() *Engine {
-	return NewEngineWithSeed(time.Now().UnixNano())
+// NewEngineWithSeed in tests that need determinism. Options configure
+// optional v1.0 on-chain posting state (verifier key, signing domain).
+func NewEngine(opts ...EngineOption) *Engine {
+	return NewEngineWithSeed(time.Now().UnixNano(), opts...)
 }
 
 // NewEngineWithSeed returns an Engine whose RNG is seeded
 // deterministically. Used by tests; production callers should use
-// NewEngine.
-func NewEngineWithSeed(seed int64) *Engine {
-	return &Engine{
+// NewEngine. Options configure optional v1.0 on-chain posting state.
+func NewEngineWithSeed(seed int64, opts ...EngineOption) *Engine {
+	e := &Engine{
 		verifiers:   make(map[types.NodeID]verifierRecord),
 		history:     make([]types.AuditOutcome, 0, AuditHistorySize),
 		rateCtrl:    newRateController(),
 		jobCategory: make(map[types.JobID]types.JobCategory),
 		rng:         rand.New(rand.NewSource(seed)),
+		warnFn:      func(format string, args ...any) { fmt.Printf(format+"\n", args...) },
 	}
+	for _, opt := range opts {
+		opt(e)
+	}
+	return e
 }
 
 // RegisterVerifier stores a verifier with its stake-backed weight and
@@ -278,6 +295,12 @@ func (e *Engine) performAudit(
 	}
 	e.recordOutcomeLocked(outcome, job.Category)
 	e.mu.Unlock()
+
+	// Best-effort on-chain publish. Runs OUTSIDE the lock so a slow RPC
+	// can't stall concurrent audits, and errors never propagate — the
+	// chain is a write-through cache, not the authoritative outcome
+	// source (see posting.go).
+	e.tryPostOutcome(outcome)
 
 	return outcome, nil
 }
