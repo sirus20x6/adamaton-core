@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -173,8 +174,15 @@ func genesisEnv(cfg *Config) ([]string, error) {
 	}, nil
 }
 
-// runForge invokes `forge script <scriptPath>` with the standard flags.
-// It captures + streams stdout/stderr. extraEnv is appended to os.Environ().
+// runForge invokes `forge script <scriptPath>` with the standard flags from
+// the contracts/ directory. It captures + streams stdout/stderr. extraEnv is
+// appended to os.Environ().
+//
+// scriptPath is interpreted relative to <core-root>/contracts (e.g.
+// "script/Deploy.s.sol"). The wrapper resolves the contracts directory by
+// looking for foundry.toml: first in the caller's cwd, then under cwd/contracts.
+// Without that step forge tries to interpret "script/..." as a contract name
+// and reports "contract source info format must be `<path>:<contractname>`".
 func runForge(ctx context.Context, scriptPath, rpc, privateKey string, extraEnv []string, stdout, stderr io.Writer, dryRun bool) int {
 	if _, err := exec.LookPath("forge"); err != nil {
 		if errors.Is(err, exec.ErrNotFound) || strings.Contains(err.Error(), "not found") {
@@ -182,6 +190,12 @@ func runForge(ctx context.Context, scriptPath, rpc, privateKey string, extraEnv 
 			return exitForge
 		}
 		fmt.Fprintf(stderr, "forge lookup failed: %v\n", err)
+		return exitForge
+	}
+
+	contractsDir, err := resolveContractsDir()
+	if err != nil {
+		fmt.Fprintf(stderr, "could not locate contracts directory (foundry.toml): %v\n", err)
 		return exitForge
 	}
 
@@ -201,6 +215,7 @@ func runForge(ctx context.Context, scriptPath, rpc, privateKey string, extraEnv 
 			}
 		}
 		fmt.Fprintf(stdout, "dry-run: forge %s\n", strings.Join(redacted, " "))
+		fmt.Fprintf(stdout, "cwd:     %s\n", contractsDir)
 		if len(extraEnv) > 0 {
 			fmt.Fprintln(stdout, "env:")
 			for _, e := range extraEnv {
@@ -211,6 +226,7 @@ func runForge(ctx context.Context, scriptPath, rpc, privateKey string, extraEnv 
 	}
 
 	cmd := exec.CommandContext(ctx, "forge", args...)
+	cmd.Dir = contractsDir
 	cmd.Env = append(os.Environ(), extraEnv...)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -223,6 +239,29 @@ func runForge(ctx context.Context, scriptPath, rpc, privateKey string, extraEnv 
 		return exitForge
 	}
 	return exitOK
+}
+
+// resolveContractsDir locates a Foundry project root by checking for
+// foundry.toml. Two patterns are supported:
+//
+//  1. Caller is already inside contracts/ (cwd contains foundry.toml).
+//  2. Caller is at the module root and contracts/foundry.toml exists below.
+//
+// This matches the way deploy/v1/sepolia/bootstrap.sh (cd CORE_DIR; go run)
+// and the p2p/eth/testharness fixtures both invoke the CLI.
+func resolveContractsDir() (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(filepath.Join(cwd, "foundry.toml")); err == nil {
+		return cwd, nil
+	}
+	candidate := filepath.Join(cwd, "contracts")
+	if _, err := os.Stat(filepath.Join(candidate, "foundry.toml")); err == nil {
+		return candidate, nil
+	}
+	return "", fmt.Errorf("no foundry.toml in %s or %s/contracts", cwd, cwd)
 }
 
 func runDeploy(args []string, stdout, stderr io.Writer) int {
