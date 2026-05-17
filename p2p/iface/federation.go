@@ -30,6 +30,32 @@ type FederationEngine interface {
 	// Telemetry — network leader observability
 	EmitEvent(event types.TelemetryEvent) error
 	DrainEvents() []types.TelemetryEvent // for testing / external collectors
+
+	// Per-client credit-line accounting (v1.0).
+	//
+	// Bootstrapped here by Part C while Part B's chain-side adapter is
+	// in flight; the signatures match v1.0-part-B-go-adapter.md verbatim
+	// so Part B's eth.FederationEngine can drop in unchanged.
+	//
+	// SetPerClientCredit configures a publisher's (client's) credit policy:
+	// the maximum debt extendable to any single worker, and the total
+	// debt the publisher will carry across all workers. amounts in gwei.
+	SetPerClientCredit(client types.NodeID, perNodeMax types.Gwei, totalExposure types.Gwei) error
+
+	// ConsumeCredit charges `amount` against the (creditor, debtor) pair.
+	// Returns (true, nil) if the consumption was accepted under the
+	// creditor's policy and outstanding exposure; returns (false, nil)
+	// if the creditor has no policy or the consumption would exceed a
+	// limit. Errors only on impossible inputs (negative amount, etc.).
+	ConsumeCredit(creditor, debtor types.NodeID, amount types.Gwei) (bool, error)
+
+	// RepayCredit unwinds outstanding debt the debtor owes the creditor.
+	// Returns nil even if the recorded debt is less than `amount` (the
+	// implementation should clamp); errors only on impossible inputs.
+	RepayCredit(creditor, debtor types.NodeID, amount types.Gwei) error
+
+	// OutstandingDebt returns the current recorded debt for the pair.
+	OutstandingDebt(creditor, debtor types.NodeID) (types.Gwei, error)
 }
 
 type PoolParams struct {

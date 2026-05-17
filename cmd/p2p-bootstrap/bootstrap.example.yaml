@@ -1,0 +1,34 @@
+# Example bootstrap.yaml for p2p-bootstrap.
+#
+# Copy to bootstrap.yaml and fill in the placeholder addresses + key source.
+# Values below are the suggested initial parameters from
+# docs/p2p-plan/v1-eth-foundation.md § "Suggested initial parameters".
+#
+# Sybil invariant: min_identity_creation_donation_eth >= 2 * per_node_max_eth.
+
+chain:
+  rpc: "http://localhost:8545"          # Anvil default; use https://sepolia.base.org for Sepolia
+  chain_id: 31337                       # 31337 Anvil; 84532 Base Sepolia
+
+founder:
+  address: "0x0000000000000000000000000000000000000000"  # replace with founder EOA
+  # Pick exactly one private-key source:
+  key_env: "FOUNDER_PRIVATE_KEY"        # name of env var holding the hex key
+  # key_file: "/secrets/founder.key"    # OR a file containing the raw hex key
+
+genesis:
+  premine_earned_score: 100             # founder starts able to take small jobs
+  premine_donated_eth: "1"              # 1 ETH donation ceiling on the premine
+  working_stake_eth: "5"                # operating capital deposited as stake
+
+credit_policy:
+  per_node_max_eth: "0.005"             # per-client credit per new node (Sybil floor)
+  total_exposure_eth: "1"               # cap on concurrent unsettled debt
+
+network_params:
+  min_identity_creation_donation_eth: "0.01"  # 2 * per_node_max_eth — Sybil deterrent
+  network_tax_bps: 100                  # 1.00% network tax routed to the Safe
+  verifier_quorum: 2                    # audit verifier set size
+
+safe:
+  address: "0x0000000000000000000000000000000000000000"  # Gnosis Safe (deployed separately)

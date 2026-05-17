@@ -236,6 +236,7 @@ type StubAudit struct {
 	AuditRate float64
 
 	referenceComputer iface.ReferenceComputer
+	onchainPoster     iface.OnchainPoster
 
 	// verifiers tracks RegisterVerifier calls. Not consulted by the stub
 	// itself, but exposed for tests that want to assert registration.
@@ -324,6 +325,22 @@ func (s *StubAudit) SetReferenceComputer(rc iface.ReferenceComputer) {
 	s.referenceComputer = rc
 }
 
+// SetOnchainPoster stores poster (may be nil). The stub records it so
+// tests can assert wiring; it is not invoked by the stub.
+func (s *StubAudit) SetOnchainPoster(poster iface.OnchainPoster) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onchainPoster = poster
+}
+
+// OnchainPoster returns the poster set by SetOnchainPoster. Test-only
+// helper; not part of iface.AuditEngine.
+func (s *StubAudit) OnchainPoster() iface.OnchainPoster {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.onchainPoster
+}
+
 // FraudCount returns the number of ReportDetectedFraud calls observed. Test-
 // only helper, not part of the iface.AuditEngine contract.
 func (s *StubAudit) FraudCount() int {
@@ -404,15 +421,32 @@ type StubFederation struct {
 	// PoolIDs are stable in tests even when wall clock resolution would
 	// alias.
 	poolCounter int64
+
+	// v1.0 credit-line accounting (bootstrapped by Part C; Part B's real
+	// federation engine satisfies the same interface). All amounts in
+	// gwei (== Money in v0).
+	creditPolicies      map[types.NodeID]stubCreditPolicy
+	outstandingExposure map[types.NodeID]types.Gwei                  // creditor -> total outstanding
+	debts               map[types.NodeID]map[types.NodeID]types.Gwei // creditor -> debtor -> amount
+}
+
+// stubCreditPolicy mirrors v1.0-part-A-contracts.md Federation.CreditPolicy.
+// Zero values mean "no credit extended"; a missing entry means the same.
+type stubCreditPolicy struct {
+	PerNodeMax    types.Gwei
+	TotalExposure types.Gwei
 }
 
 // NewStubFederation returns an empty StubFederation.
 func NewStubFederation() *StubFederation {
 	return &StubFederation{
-		pools:        make(map[types.PoolID]*types.Pool),
-		nodePool:     make(map[types.NodeID]types.PoolID),
-		endorsements: make(map[types.NodeID]int64),
-		reputations:  make(map[types.NodeID]*types.Reputation),
+		pools:               make(map[types.PoolID]*types.Pool),
+		nodePool:            make(map[types.NodeID]types.PoolID),
+		endorsements:        make(map[types.NodeID]int64),
+		reputations:         make(map[types.NodeID]*types.Reputation),
+		creditPolicies:      make(map[types.NodeID]stubCreditPolicy),
+		outstandingExposure: make(map[types.NodeID]types.Gwei),
+		debts:               make(map[types.NodeID]map[types.NodeID]types.Gwei),
 	}
 }
 
@@ -686,4 +720,104 @@ func (s *StubFederation) repForLocked(node types.NodeID) *types.Reputation {
 	r := &types.Reputation{NodeID: node}
 	s.reputations[node] = r
 	return r
+}
+
+// SetPerClientCredit sets the credit policy for a publisher (client).
+// perNodeMax bounds the debt extendable to any single worker; total-
+// Exposure bounds aggregate concurrent debt across all workers. Both
+// in gwei (== Money in v0). Negative values error.
+func (s *StubFederation) SetPerClientCredit(client types.NodeID, perNodeMax types.Gwei, totalExposure types.Gwei) error {
+	if perNodeMax < 0 || totalExposure < 0 {
+		return fmt.Errorf("stub federation: credit policy values must be non-negative, got perNodeMax=%d totalExposure=%d", perNodeMax, totalExposure)
+	}
+	if perNodeMax > totalExposure {
+		return fmt.Errorf("stub federation: perNodeMax %d > totalExposure %d", perNodeMax, totalExposure)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.creditPolicies[client] = stubCreditPolicy{
+		PerNodeMax:    perNodeMax,
+		TotalExposure: totalExposure,
+	}
+	return nil
+}
+
+// ConsumeCredit charges `amount` against (creditor → debtor). Returns
+// (true, nil) if the consumption fits the creditor's policy; (false, nil)
+// if it would exceed perNodeMax or totalExposure (or if no policy is
+// set). Errors on negative amounts only.
+func (s *StubFederation) ConsumeCredit(creditor, debtor types.NodeID, amount types.Gwei) (bool, error) {
+	if amount < 0 {
+		return false, fmt.Errorf("stub federation: consume amount must be non-negative, got %d", amount)
+	}
+	if amount == 0 {
+		return true, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	policy, ok := s.creditPolicies[creditor]
+	if !ok {
+		return false, nil
+	}
+	if debt, exists := s.debts[creditor]; exists {
+		if debt[debtor]+amount > policy.PerNodeMax {
+			return false, nil
+		}
+	} else if amount > policy.PerNodeMax {
+		return false, nil
+	}
+	if s.outstandingExposure[creditor]+amount > policy.TotalExposure {
+		return false, nil
+	}
+	debtMap, exists := s.debts[creditor]
+	if !exists {
+		debtMap = make(map[types.NodeID]types.Gwei)
+		s.debts[creditor] = debtMap
+	}
+	debtMap[debtor] += amount
+	s.outstandingExposure[creditor] += amount
+	return true, nil
+}
+
+// RepayCredit unwinds outstanding debt for (creditor → debtor). If amount
+// exceeds the recorded debt, it is clamped to the recorded amount (the
+// extra is silently ignored, mirroring the v1.0 contract's idempotent
+// repay behavior). Errors on negative amount only.
+func (s *StubFederation) RepayCredit(creditor, debtor types.NodeID, amount types.Gwei) error {
+	if amount < 0 {
+		return fmt.Errorf("stub federation: repay amount must be non-negative, got %d", amount)
+	}
+	if amount == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	debtMap, exists := s.debts[creditor]
+	if !exists {
+		return nil
+	}
+	cur := debtMap[debtor]
+	if amount > cur {
+		amount = cur
+	}
+	debtMap[debtor] = cur - amount
+	s.outstandingExposure[creditor] -= amount
+	if debtMap[debtor] == 0 {
+		delete(debtMap, debtor)
+	}
+	if len(debtMap) == 0 {
+		delete(s.debts, creditor)
+	}
+	return nil
+}
+
+// OutstandingDebt returns the current recorded debt for the (creditor,
+// debtor) pair. Returns 0 if no debt is recorded.
+func (s *StubFederation) OutstandingDebt(creditor, debtor types.NodeID) (types.Gwei, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if debtMap, ok := s.debts[creditor]; ok {
+		return debtMap[debtor], nil
+	}
+	return 0, nil
 }
