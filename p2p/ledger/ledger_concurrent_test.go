@@ -48,7 +48,7 @@ func TestConcurrentLockSameNode(t *testing.T) {
 			defer wg.Done()
 			for i := 0; i < iterations; i++ {
 				jobID := types.JobID(fmt.Sprintf("job-g%d-i%d", g, i))
-				if err := eng.LockForJob(node, jobID, lockAmount); err != nil {
+				if err := eng.LockForJob(node, node, jobID, lockAmount, 0); err != nil {
 					t.Errorf("LockForJob(%s): %v", jobID, err)
 					return
 				}
@@ -176,13 +176,21 @@ func TestConcurrentSettleAndLockNoDeadlock(t *testing.T) {
 		startingFunds    = 100_000 * types.USDC
 	)
 	const (
-		worker  = types.NodeID("worker")
-		worker2 = types.NodeID("worker2")
+		worker    = types.NodeID("worker")
+		worker2   = types.NodeID("worker2")
+		publisher = types.NodeID("publisher")
 	)
+
+	// R2's lockForJob 5-arg model: publisher escrows gross at lock time.
+	// Fund the publisher with enough to back every settle call upfront.
+	publisherFunds := types.Gwei(settleGoroutines * 5 * int(settleValue))
 
 	eng := ledger.New()
 	if err := eng.DepositStakeAs(worker, startingFunds); err != nil {
 		t.Fatalf("seed deposit worker: %v", err)
+	}
+	if err := eng.DepositStakeAs(publisher, publisherFunds); err != nil {
+		t.Fatalf("seed deposit publisher: %v", err)
 	}
 	// Brief: "Deposit 0 USDC to worker2" — DepositStake rejects
 	// non-positive, so prime the node by depositing a tiny amount and
@@ -195,7 +203,7 @@ func TestConcurrentSettleAndLockNoDeadlock(t *testing.T) {
 		t.Fatalf("seed withdraw worker2: %v", err)
 	}
 	// Net cash injected by the test driver via Deposit/Withdraw.
-	netInjected := startingFunds
+	netInjected := startingFunds + publisherFunds
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -204,10 +212,11 @@ func TestConcurrentSettleAndLockNoDeadlock(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(settleGoroutines + slashGoroutines)
 
-	// Settle path: lock, release(0), settle. SettleJob credits the
-	// worker by settleValue without debiting anybody, so each call
-	// effectively injects settleValue of fresh money into the system.
-	// We track that explicitly so the conservation check works.
+	// Settle path: lock (worker stake + publisher gross), settle. In R2's
+	// model settle alone releases the stake AND pays gross-tax to worker;
+	// there is no separate Release before Settle. No fresh money enters
+	// the system — settleInjections stays 0; the publisher's gross is
+	// already in netInjected via the seed deposit.
 	var settleInjections int64
 	for g := 0; g < settleGoroutines; g++ {
 		g := g
@@ -215,19 +224,14 @@ func TestConcurrentSettleAndLockNoDeadlock(t *testing.T) {
 			defer wg.Done()
 			for i := 0; i < 5; i++ {
 				jobID := types.JobID(fmt.Sprintf("settle-g%d-i%d", g, i))
-				if err := eng.LockForJob(worker, jobID, lockAmount); err != nil {
+				if err := eng.LockForJob(worker, publisher, jobID, lockAmount, settleValue); err != nil {
 					t.Errorf("settle lock %s: %v", jobID, err)
 					return
 				}
-				if _, _, err := eng.ReleaseFromJob(jobID, 0); err != nil {
-					t.Errorf("settle release %s: %v", jobID, err)
-					return
-				}
-				if _, err := eng.SettleJob(jobID, worker, settleValue, 0.01, 0.01); err != nil {
+				if _, err := eng.SettleJob(jobID, 0.01); err != nil {
 					t.Errorf("settle %s: %v", jobID, err)
 					return
 				}
-				atomic.AddInt64(&settleInjections, int64(settleValue))
 			}
 		}()
 	}
@@ -241,7 +245,7 @@ func TestConcurrentSettleAndLockNoDeadlock(t *testing.T) {
 			defer wg.Done()
 			for i := 0; i < 5; i++ {
 				jobID := types.JobID(fmt.Sprintf("slash-g%d-i%d", g, i))
-				if err := eng.LockForJob(worker, jobID, lockAmount); err != nil {
+				if err := eng.LockForJob(worker, worker, jobID, lockAmount, 0); err != nil {
 					t.Errorf("slash lock %s: %v", jobID, err)
 					return
 				}

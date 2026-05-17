@@ -16,11 +16,22 @@ func mustDeposit(t *testing.T, e *ledger.LedgerEngine, node types.NodeID, amount
 	}
 }
 
-// mustLock locks and fails the test on any error.
+// mustLock locks (stake-only, single-leg) and fails the test on any error.
+// Single-leg locks (gross=0) are valid for tests that only exercise the
+// slash path or pure stake operations.
 func mustLock(t *testing.T, e *ledger.LedgerEngine, node types.NodeID, jobID types.JobID, amount types.Money) {
 	t.Helper()
-	if err := e.LockForJob(node, jobID, amount); err != nil {
+	if err := e.LockForJob(node, node, jobID, amount, 0); err != nil {
 		t.Fatalf("LockForJob(%s, %s, %d): %v", node, jobID, amount, err)
+	}
+}
+
+// mustLockBoth locks BOTH legs (worker stake + publisher gross) and fails on error.
+// Use this for tests that go through the settle path.
+func mustLockBoth(t *testing.T, e *ledger.LedgerEngine, worker, publisher types.NodeID, jobID types.JobID, stake, gross types.Money) {
+	t.Helper()
+	if err := e.LockForJob(worker, publisher, jobID, stake, gross); err != nil {
+		t.Fatalf("LockForJob(%s, %s, %s, %d, %d): %v", worker, publisher, jobID, stake, gross, err)
 	}
 }
 
@@ -34,12 +45,14 @@ func mustRelease(t *testing.T, e *ledger.LedgerEngine, jobID types.JobID, slashF
 	return slashed, returned
 }
 
-// mustSettle settles and fails the test on any error.
-func mustSettle(t *testing.T, e *ledger.LedgerEngine, jobID types.JobID, worker types.NodeID, value types.Money, networkTaxRate, poolTaxRate float64) types.Money {
+// mustSettle settles and fails the test on any error. In R2's model the
+// worker, gross, and networkTaxRate come from the lock record + engine
+// state; the caller only provides poolTaxRate.
+func mustSettle(t *testing.T, e *ledger.LedgerEngine, jobID types.JobID, poolTaxRate float64) types.Money {
 	t.Helper()
-	paid, err := e.SettleJob(jobID, worker, value, networkTaxRate, poolTaxRate)
+	paid, err := e.SettleJob(jobID, poolTaxRate)
 	if err != nil {
-		t.Fatalf("SettleJob(%s, %s, %d, %v, %v): %v", jobID, worker, value, networkTaxRate, poolTaxRate, err)
+		t.Fatalf("SettleJob(%s, %v): %v", jobID, poolTaxRate, err)
 	}
 	return paid
 }
@@ -54,48 +67,40 @@ func getAvailable(t *testing.T, e *ledger.LedgerEngine, node types.NodeID) types
 	return s.Available
 }
 
-// TestHonestJobFlow exercises the canonical happy path: deposit, lock,
-// clean release, settle with the default network+pool tax pair.
+// TestHonestJobFlow exercises the canonical happy path in R2's 5-arg
+// lockForJob model: deposit both worker and publisher, lock both legs in
+// one call, settle. Release is NOT called on the clean path — SettleJob
+// alone consumes the lock record, releases the worker's stake, and pays
+// the worker gross-tax.
 //
-// NOTE on the Available assertion: the part-2-ledger.md § 2.7 spec example
-// says "Available is 90 + (10 * 0.97) = 99.7 USDC", but that calculation
-// conflates the released collateral with the settled payment. Per the
-// contract in 01-contracts.md, the locked stake and the job value are
-// separate quantities (orchestrator locks `value * stakeMultiplier`, and
-// SettleJob credits `value` to the worker on top of the returned lock).
-// The actual behavior — which we assert here — is:
+//	Worker deposit  100  -> wAvailable = 100
+//	Publisher deposit 10 -> pAvailable =  10
+//	Lock(stake=10, gross=10) -> wAvailable = 90, pAvailable = 0
+//	Settle(pool=0.02)        -> wAvailable = 90 + 10 (stake) + 9.7 (gross-net)
+//	                                       = 109.7   (network 0.01 + pool 0.02 = 0.03)
 //
-//	Deposit 100  -> Available = 100
-//	Lock    10   -> Available =  90, Locked = 10
-//	Release(0.0) -> Available = 100, Locked =  0    (10 returned)
-//	Settle(10)   -> Available = 109.7               (+9.7 net payment)
-//
-// Reserve grows by exactly 3% of value (300_000 micro).
+// Network tax rate uses ledger's default (0.01).
 func TestHonestJobFlow(t *testing.T) {
 	e := ledger.New()
-	const node types.NodeID = "node-A"
+	const worker types.NodeID = "node-A"
+	const publisher types.NodeID = "pub-A"
 	const jobID types.JobID = "job-1"
 
-	mustDeposit(t, e, node, 100*types.USDC)
-	mustLock(t, e, node, jobID, 10*types.USDC)
-	slashed, returned := mustRelease(t, e, jobID, 0.0)
-	if slashed != 0 || returned != 10*types.USDC {
-		t.Fatalf("ReleaseFromJob(0.0): got (slashed=%d, returned=%d), want (0, %d)",
-			slashed, returned, 10*types.USDC)
-	}
-	paid := mustSettle(t, e, jobID, node, 10*types.USDC, 0.01, 0.02)
+	mustDeposit(t, e, worker, 100*types.USDC)
+	mustDeposit(t, e, publisher, 10*types.USDC)
+	mustLockBoth(t, e, worker, publisher, jobID, 10*types.USDC, 10*types.USDC)
+	paid := mustSettle(t, e, jobID, 0.02)
 
-	// 10 USDC * 0.97 = 9_700_000 micro-USDC.
+	// 10 USDC * (1 - 0.01 - 0.02) = 9_700_000 micro-USDC.
 	wantPaid := types.Money(9_700_000)
 	if paid != wantPaid {
 		t.Fatalf("SettleJob: got paid=%d, want %d", paid, wantPaid)
 	}
 
-	// Available = 100 USDC (full lock returned on clean release)
-	//           + 10 USDC * 0.97 (net settlement payment)
-	//           = 109.7 USDC = 109_700_000 micro.
+	// Worker.Available = 90 (post-lock) + 10 (stake released) + 9.7 (gross-net)
+	//                  = 109.7 USDC = 109_700_000 micro.
 	wantAvailable := types.Money(109_700_000)
-	if got := getAvailable(t, e, node); got != wantAvailable {
+	if got := getAvailable(t, e, worker); got != wantAvailable {
 		t.Fatalf("Available after settle: got %d, want %d", got, wantAvailable)
 	}
 
@@ -172,23 +177,24 @@ func TestPartialSlash(t *testing.T) {
 }
 
 // TestTaxAccounting isolates the tax-split assertion: 3% to the reserve,
-// 97% to the worker, on a clean release.
+// 97% to the worker, on a clean settle.
 func TestTaxAccounting(t *testing.T) {
 	e := ledger.New()
-	const node types.NodeID = "node-A"
+	const worker types.NodeID = "node-A"
+	const publisher types.NodeID = "pub-A"
 	const jobID types.JobID = "job-1"
 	const value = 10 * types.USDC
 
-	mustDeposit(t, e, node, 100*types.USDC)
-	mustLock(t, e, node, jobID, value)
-	mustRelease(t, e, jobID, 0.0)
+	mustDeposit(t, e, worker, 100*types.USDC)
+	mustDeposit(t, e, publisher, value)
+	mustLockBoth(t, e, worker, publisher, jobID, value, value)
 
 	reserveBefore, _ := e.InsuranceReserve()
-	availableBefore := getAvailable(t, e, node)
+	workerAvailBefore := getAvailable(t, e, worker)
 
-	paid := mustSettle(t, e, jobID, node, value, 0.01, 0.02)
+	paid := mustSettle(t, e, jobID, 0.02)
 
-	// Worker received exactly 97% of value.
+	// Worker received exactly 97% of value (network 0.01 + pool 0.02).
 	wantPaid := types.Money(9_700_000)
 	if paid != wantPaid {
 		t.Fatalf("paid: got %d, want %d (97%% of %d)", paid, wantPaid, value)
@@ -201,26 +207,28 @@ func TestTaxAccounting(t *testing.T) {
 		t.Fatalf("reserve delta: got %d, want %d (3%% of %d)", got, wantReserveDelta, value)
 	}
 
-	// Available grew by exactly paid.
-	if got := getAvailable(t, e, node) - availableBefore; got != paid {
-		t.Fatalf("available delta: got %d, want %d", got, paid)
+	// Worker Available grew by paid + stake-returned (= value).
+	wantDelta := paid + value
+	if got := getAvailable(t, e, worker) - workerAvailBefore; got != wantDelta {
+		t.Fatalf("worker available delta: got %d, want %d (paid + stake)", got, wantDelta)
 	}
 }
 
 // TestTaxCapGuard verifies that combined tax rates above 0.5 are rejected.
 func TestTaxCapGuard(t *testing.T) {
 	e := ledger.New()
-	const node types.NodeID = "node-A"
+	const worker types.NodeID = "node-A"
+	const publisher types.NodeID = "pub-A"
 	const jobID types.JobID = "job-1"
 
-	mustDeposit(t, e, node, 100*types.USDC)
-	mustLock(t, e, node, jobID, 10*types.USDC)
-	mustRelease(t, e, jobID, 0.0)
+	mustDeposit(t, e, worker, 100*types.USDC)
+	mustDeposit(t, e, publisher, 10*types.USDC)
+	mustLockBoth(t, e, worker, publisher, jobID, 10*types.USDC, 10*types.USDC)
 
-	// 0.3 + 0.3 = 0.6 > 0.5 cap.
-	_, err := e.SettleJob(jobID, node, 10*types.USDC, 0.3, 0.3)
+	// poolTax 0.6 alone exceeds the 0.5 cap (engine adds networkTax 0.01).
+	_, err := e.SettleJob(jobID, 0.6)
 	if err == nil {
-		t.Fatal("SettleJob with combined tax 0.6 should error, got nil")
+		t.Fatal("SettleJob with poolTax 0.6 should error, got nil")
 	}
 	if !errors.Is(err, ledger.ErrTaxRatesTooHigh) {
 		t.Fatalf("SettleJob error: got %v, want errors.Is(err, ErrTaxRatesTooHigh)", err)
@@ -269,12 +277,12 @@ func TestLockGuardSameJobID(t *testing.T) {
 	mustDeposit(t, e, nodeB, 100*types.USDC)
 
 	// First lock succeeds.
-	if err := e.LockForJob(nodeA, jobID, 10*types.USDC); err != nil {
+	if err := e.LockForJob(nodeA, nodeA, jobID, 10*types.USDC, 0); err != nil {
 		t.Fatalf("first LockForJob: %v", err)
 	}
 
 	// Re-locking on the same node errors.
-	err := e.LockForJob(nodeA, jobID, 10*types.USDC)
+	err := e.LockForJob(nodeA, nodeA, jobID, 10*types.USDC, 0)
 	if err == nil {
 		t.Fatal("re-lock on same node should error, got nil")
 	}
@@ -284,7 +292,7 @@ func TestLockGuardSameJobID(t *testing.T) {
 
 	// Locking the same jobID on a different node also errors (jobIDs are
 	// globally unique across all nodes).
-	err = e.LockForJob(nodeB, jobID, 10*types.USDC)
+	err = e.LockForJob(nodeB, nodeB, jobID, 10*types.USDC, 0)
 	if err == nil {
 		t.Fatal("cross-node lock on same jobID should error, got nil")
 	}
@@ -324,7 +332,7 @@ func TestCapitalEfficiency(t *testing.T) {
 	}
 
 	// 11th lock for 95 USDC must fail (only 90 available).
-	err = e.LockForJob(node, "job-X", 95*types.USDC)
+	err = e.LockForJob(node, node, "job-X", 95*types.USDC, 0)
 	if err == nil {
 		t.Fatal("over-budget lock should error, got nil")
 	}

@@ -293,8 +293,9 @@ func TestRegistration_AuditPass_MintsIdentity(t *testing.T) {
 		t.Errorf("SettleJob should not be called on identity reg; got %d", len(l.settles))
 	}
 	// Lock should have been 1:1 with donation (no stake multiplier).
-	if len(l.lockCalls) != 1 || l.lockCalls[0].amount != donation {
-		t.Errorf("LockForJob: want exactly one call with amount=%d, got %+v", donation, l.lockCalls)
+	// Identity registration uses single-leg lock: stake=donation, gross=0.
+	if len(l.lockCalls) != 1 || l.lockCalls[0].stake != donation || l.lockCalls[0].gross != 0 {
+		t.Errorf("LockForJob: want exactly one call with stake=%d gross=0, got %+v", donation, l.lockCalls)
 	}
 	if len(f.donationCredits) != 1 || f.donationCredits[0].value != donation {
 		t.Errorf("AddDonationCredit: want 1 call with value=%d, got %+v", donation, f.donationCredits)

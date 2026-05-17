@@ -45,15 +45,30 @@ var (
 // The engine resolves them against its bound Identity. Tests that need
 // to seed many nodes from one engine instance should use the test-only
 // DepositStakeAs / WithdrawStakeAs helpers.
+//
+// v1.0 lockForJob 5-arg: LockForJob escrows BOTH the worker's stake AND
+// the publisher's gross payment in a single lockRecord. SettleJob and
+// ReleaseFromJob are mutually exclusive — each consumes the lock; never
+// both for the same jobID. On slash, publisher gross is refunded in full.
 type LedgerEngine struct {
 	mu sync.RWMutex
 
 	identity         types.NodeID
 	stakes           map[types.NodeID]*stakeRecord
-	jobOwners        map[types.JobID]types.NodeID // which node holds each locked job
+	locks            map[types.JobID]*lockRecord
 	insuranceReserve types.Money
 	networkTaxRate   float64
 	journal          []JournalEntry
+}
+
+// lockRecord stores both legs of an in-flight job. Worker's stake and
+// publisher's gross are debited at LockForJob and held until consumed by
+// SettleJob (clean path) or ReleaseFromJob (slash path).
+type lockRecord struct {
+	Worker    types.NodeID
+	Publisher types.NodeID
+	Stake     types.Money
+	Gross     types.Money
 }
 
 // Compile-time assertion that LedgerEngine satisfies the frozen interface.
@@ -68,7 +83,7 @@ var ErrIdentityUnbound = errors.New("ledger engine identity not bound; call SetI
 func New() *LedgerEngine {
 	return &LedgerEngine{
 		stakes:         make(map[types.NodeID]*stakeRecord),
-		jobOwners:      make(map[types.JobID]types.NodeID),
+		locks:          make(map[types.JobID]*lockRecord),
 		networkTaxRate: DefaultNetworkTaxRate,
 	}
 }
@@ -166,94 +181,122 @@ func (e *LedgerEngine) GetStake(node types.NodeID) (types.Stake, error) {
 	return r.snapshot(node), nil
 }
 
-// LockForJob moves amount from the node's Available into Locked[jobID].
+// LockForJob escrows both legs of the trade: worker's stake from
+// worker.available, publisher's gross from publisher.available. SettleJob
+// and ReleaseFromJob are mutually exclusive consumers of the lock record.
 // A jobID may only be locked once across the entire engine.
-func (e *LedgerEngine) LockForJob(node types.NodeID, jobID types.JobID, amount types.Money) error {
-	if amount <= 0 {
+func (e *LedgerEngine) LockForJob(worker, publisher types.NodeID, jobID types.JobID, stake, gross types.Gwei) error {
+	if stake < 0 || gross < 0 {
+		return fmt.Errorf("lock for job %s: %w", jobID, ErrInvalidAmount)
+	}
+	if stake == 0 && gross == 0 {
 		return fmt.Errorf("lock for job %s: %w", jobID, ErrInvalidAmount)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, already := e.jobOwners[jobID]; already {
+	if _, already := e.locks[jobID]; already {
 		return fmt.Errorf("lock for job %s: %w", jobID, ErrJobAlreadyLocked)
 	}
-	r := e.getOrCreate(node)
-	if r.available < amount {
-		return fmt.Errorf("lock for job %s on %s: %w", jobID, node, ErrInsufficientFunds)
+	wr := e.getOrCreate(worker)
+	if stake > 0 && wr.available < stake {
+		return fmt.Errorf("lock for job %s on worker %s: %w", jobID, worker, ErrInsufficientFunds)
 	}
-	r.available -= amount
-	r.locked[jobID] = amount
-	e.jobOwners[jobID] = node
+	pr := e.getOrCreate(publisher)
+	if gross > 0 && pr.available < gross {
+		return fmt.Errorf("lock for job %s on publisher %s: %w", jobID, publisher, ErrInsufficientFunds)
+	}
+	wr.available -= stake
+	pr.available -= gross
+	wr.locked[jobID] = stake
+	if publisher != worker && gross > 0 {
+		pr.locked[jobID] = gross
+	}
+	e.locks[jobID] = &lockRecord{Worker: worker, Publisher: publisher, Stake: stake, Gross: gross}
 	return nil
 }
 
-// ReleaseFromJob splits the locked amount between the insurance reserve
-// (slashed) and the node's Available (returned). The two portions sum to
-// the original locked amount exactly: we round one and derive the other by
-// subtraction so no dust is lost.
-func (e *LedgerEngine) ReleaseFromJob(jobID types.JobID, slashFraction float64) (slashed, returned types.Money, err error) {
+// ReleaseFromJob is the slash-path consumer of the lock record. Slashes
+// the worker's stake by slashFraction (rest returns to worker.available)
+// and refunds the publisher's gross in full. Mutually exclusive with
+// SettleJob for the same jobID.
+func (e *LedgerEngine) ReleaseFromJob(jobID types.JobID, slashFraction float64) (slashed, returned types.Gwei, err error) {
 	if math.IsNaN(slashFraction) || slashFraction < 0 || slashFraction > 1 {
 		return 0, 0, fmt.Errorf("release from job %s: %w", jobID, ErrInvalidAmount)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	node, ok := e.jobOwners[jobID]
+	lk, ok := e.locks[jobID]
 	if !ok {
 		return 0, 0, fmt.Errorf("release from job %s: %w", jobID, ErrJobNotFound)
 	}
-	r := e.stakes[node]
-	locked, ok := r.locked[jobID]
-	if !ok {
-		// jobOwners and locked map disagree — internal invariant violation.
-		return 0, 0, fmt.Errorf("release from job %s: %w", jobID, ErrJobNotFound)
+	slashed = types.Money(math.Round(float64(lk.Stake) * slashFraction))
+	if slashed > lk.Stake {
+		slashed = lk.Stake
 	}
-	slashed = types.Money(math.Round(float64(locked) * slashFraction))
-	returned = locked - slashed
+	returned = lk.Stake - slashed
 	e.insuranceReserve += slashed
-	r.available += returned
-	delete(r.locked, jobID)
-	delete(e.jobOwners, jobID)
+	if wr, ok := e.stakes[lk.Worker]; ok {
+		wr.available += returned
+		delete(wr.locked, jobID)
+	}
+	if pr, ok := e.stakes[lk.Publisher]; ok && lk.Gross > 0 {
+		pr.available += lk.Gross
+		if lk.Publisher != lk.Worker {
+			delete(pr.locked, jobID)
+		}
+	}
+	delete(e.locks, jobID)
 	return slashed, returned, nil
 }
 
-// SettleJob distributes job value to the worker after the lock has been
-// released. The orchestrator MUST call ReleaseFromJob first; SettleJob
-// errors if the job is still locked.
-func (e *LedgerEngine) SettleJob(jobID types.JobID, worker types.NodeID, value types.Money, networkTaxRate, poolTaxRate float64) (types.Money, error) {
-	if value <= 0 {
-		return 0, fmt.Errorf("settle job %s: %w", jobID, ErrInvalidAmount)
-	}
-	if networkTaxRate < 0 || poolTaxRate < 0 || math.IsNaN(networkTaxRate) || math.IsNaN(poolTaxRate) {
+// SettleJob is the clean-path consumer of the lock record. Reads worker,
+// publisher, stake, gross from the lock; deducts network + pool taxes
+// from gross, pays the remainder to the worker, releases the worker's
+// stake. Mutually exclusive with ReleaseFromJob for the same jobID.
+func (e *LedgerEngine) SettleJob(jobID types.JobID, poolTaxRate float64) (types.Gwei, error) {
+	if poolTaxRate < 0 || math.IsNaN(poolTaxRate) {
 		return 0, fmt.Errorf("settle job %s: %w", jobID, ErrTaxRateOutOfRange)
-	}
-	if networkTaxRate+poolTaxRate > MaxCombinedTaxRate {
-		return 0, fmt.Errorf("settle job %s: %w", jobID, ErrTaxRatesTooHigh)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, stillLocked := e.jobOwners[jobID]; stillLocked {
-		return 0, fmt.Errorf("settle job %s: %w", jobID, ErrJobStillLocked)
+	lk, ok := e.locks[jobID]
+	if !ok {
+		return 0, fmt.Errorf("settle job %s: %w", jobID, ErrJobNotFound)
 	}
-	networkTax := types.Money(math.Round(float64(value) * networkTaxRate))
-	poolTax := types.Money(math.Round(float64(value) * poolTaxRate))
-	paid := value - networkTax - poolTax
+	if lk.Gross <= 0 {
+		return 0, fmt.Errorf("settle job %s: %w", jobID, ErrInvalidAmount)
+	}
+	netRate := e.networkTaxRate
+	if netRate+poolTaxRate > MaxCombinedTaxRate {
+		return 0, fmt.Errorf("settle job %s: %w", jobID, ErrTaxRatesTooHigh)
+	}
+	networkTax := types.Money(math.Round(float64(lk.Gross) * netRate))
+	poolTax := types.Money(math.Round(float64(lk.Gross) * poolTaxRate))
+	paid := lk.Gross - networkTax - poolTax
 	if paid <= 0 {
 		return 0, fmt.Errorf("settle job %s: %w", jobID, ErrTaxRatesTooHigh)
 	}
-	r := e.getOrCreate(worker)
-	r.available += paid
+	wr := e.getOrCreate(lk.Worker)
+	wr.available += paid + lk.Stake // settle releases the stake AND pays gross-tax
+	delete(wr.locked, jobID)
+	if lk.Publisher != lk.Worker {
+		if pr, ok := e.stakes[lk.Publisher]; ok {
+			delete(pr.locked, jobID)
+		}
+	}
 	// v0 collapses pool tax into the network reserve. v1+ will route pool
 	// tax to the pool operator.
 	e.insuranceReserve += networkTax + poolTax
 	e.appendEntry(JournalEntry{
 		JobID:      jobID,
-		Worker:     worker,
-		Value:      value,
+		Worker:     lk.Worker,
+		Value:      lk.Gross,
 		NetworkTax: networkTax,
 		PoolTax:    poolTax,
 		Paid:       paid,
 		At:         time.Now(),
 	})
+	delete(e.locks, jobID)
 	return paid, nil
 }
 

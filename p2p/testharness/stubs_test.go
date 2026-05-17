@@ -20,10 +20,10 @@ func TestStubLedger_DepositLockRelease(t *testing.T) {
 	publisher := types.NodeID("publisher-1")
 	jobID := types.JobID("job-1")
 
-	if err := l.DepositStake(worker, 100*types.ETH); err != nil {
+	if err := l.DepositStakeAs(worker, 100*types.ETH); err != nil {
 		t.Fatalf("DepositStake worker: %v", err)
 	}
-	if err := l.DepositStake(publisher, 100*types.ETH); err != nil {
+	if err := l.DepositStakeAs(publisher, 100*types.ETH); err != nil {
 		t.Fatalf("DepositStake publisher: %v", err)
 	}
 	st, err := l.GetStake(worker)
@@ -66,8 +66,8 @@ func TestStubLedger_DepositLockRelease(t *testing.T) {
 	if slashed != 0 || returned != 10*types.ETH {
 		t.Fatalf("clean release: got slashed=%d returned=%d, want 0/%d", slashed, returned, 10*types.ETH)
 	}
-	if l.InsuranceReserve() != 0 {
-		t.Fatalf("reserve after clean release: got %d, want 0", l.InsuranceReserve())
+	if r, _ := l.InsuranceReserve(); r != 0 {
+		t.Fatalf("reserve after clean release: got %d, want 0", r)
 	}
 	pst, _ = l.GetStake(publisher)
 	if pst.Available != 100*types.ETH {
@@ -81,10 +81,10 @@ func TestStubLedger_FullSlash(t *testing.T) {
 	publisher := types.NodeID("publisher-x")
 	jobID := types.JobID("bad-job")
 
-	if err := l.DepositStake(worker, 100*types.ETH); err != nil {
+	if err := l.DepositStakeAs(worker, 100*types.ETH); err != nil {
 		t.Fatalf("DepositStake worker: %v", err)
 	}
-	if err := l.DepositStake(publisher, 100*types.ETH); err != nil {
+	if err := l.DepositStakeAs(publisher, 100*types.ETH); err != nil {
 		t.Fatalf("DepositStake publisher: %v", err)
 	}
 	if err := l.LockForJob(worker, publisher, jobID, 50*types.ETH, 5*types.ETH); err != nil {
@@ -97,8 +97,8 @@ func TestStubLedger_FullSlash(t *testing.T) {
 	if slashed != 50*types.ETH || returned != 0 {
 		t.Fatalf("full slash: got slashed=%d returned=%d, want %d/0", slashed, returned, 50*types.ETH)
 	}
-	if l.InsuranceReserve() != 50*types.ETH {
-		t.Fatalf("reserve after full slash: got %d, want %d", l.InsuranceReserve(), 50*types.ETH)
+	if r, _ := l.InsuranceReserve(); r != 50*types.ETH {
+		t.Fatalf("reserve after full slash: got %d, want %d", r, 50*types.ETH)
 	}
 	// Publisher gross still refunded in full — slash only touches worker stake.
 	pst, _ := l.GetStake(publisher)
@@ -114,10 +114,10 @@ func TestStubLedger_SettleJob(t *testing.T) {
 	jobID := types.JobID("job-pay")
 	gross := types.Gwei(1000 * types.ETH)
 
-	if err := l.DepositStake(worker, 10*types.ETH); err != nil {
+	if err := l.DepositStakeAs(worker, 10*types.ETH); err != nil {
 		t.Fatalf("DepositStake worker: %v", err)
 	}
-	if err := l.DepositStake(publisher, gross); err != nil {
+	if err := l.DepositStakeAs(publisher, gross); err != nil {
 		t.Fatalf("DepositStake publisher: %v", err)
 	}
 	if err := l.LockForJob(worker, publisher, jobID, 10*types.ETH, gross); err != nil {
@@ -134,8 +134,8 @@ func TestStubLedger_SettleJob(t *testing.T) {
 	if paid != expectedPaid {
 		t.Fatalf("paid: got %d, want %d", paid, expectedPaid)
 	}
-	if l.InsuranceReserve() != expectedTax {
-		t.Fatalf("reserve: got %d, want %d", l.InsuranceReserve(), expectedTax)
+	if r, _ := l.InsuranceReserve(); r != expectedTax {
+		t.Fatalf("reserve: got %d, want %d", r, expectedTax)
 	}
 	// Worker now has the original 10 ETH stake (returned clean) + paid net.
 	wst, _ := l.GetStake(worker)
@@ -156,8 +156,8 @@ func TestStubLedger_UpdateNetworkTaxRate_Bounds(t *testing.T) {
 	if err := l.UpdateNetworkTaxRate(0.02); err != nil {
 		t.Fatalf("0.02 should be valid: %v", err)
 	}
-	if l.NetworkTaxRate() != 0.02 {
-		t.Fatalf("NetworkTaxRate: got %f, want 0.02", l.NetworkTaxRate())
+	if rate, _ := l.NetworkTaxRate(); rate != 0.02 {
+		t.Fatalf("NetworkTaxRate: got %f, want 0.02", rate)
 	}
 }
 
@@ -167,7 +167,7 @@ func TestStubLedger_PayoutFromReserve(t *testing.T) {
 	seedWorker := types.NodeID("seed-worker")
 	seedPub := types.NodeID("seed-publisher")
 	// Seed the reserve via a settled job.
-	if err := l.DepositStake(seedPub, 1000*types.ETH); err != nil {
+	if err := l.DepositStakeAs(seedPub, 1000*types.ETH); err != nil {
 		t.Fatalf("seed publisher deposit: %v", err)
 	}
 	if err := l.LockForJob(seedWorker, seedPub, "seed", 0, 1000*types.ETH); err != nil {
@@ -176,15 +176,15 @@ func TestStubLedger_PayoutFromReserve(t *testing.T) {
 	if _, err := l.SettleJob("seed", 0); err != nil {
 		t.Fatalf("seed settle: %v", err)
 	}
-	startReserve := l.InsuranceReserve()
+	startReserve, _ := l.InsuranceReserve()
 	if startReserve == 0 {
 		t.Fatalf("expected non-zero seed reserve")
 	}
 	if err := l.PayoutFromReserve(worker, 5*types.ETH, "restitution"); err != nil {
 		t.Fatalf("PayoutFromReserve: %v", err)
 	}
-	if l.InsuranceReserve() != startReserve-5*types.ETH {
-		t.Fatalf("reserve after payout: got %d, want %d", l.InsuranceReserve(), startReserve-5*types.ETH)
+	if r, _ := l.InsuranceReserve(); r != startReserve-5*types.ETH {
+		t.Fatalf("reserve after payout: got %d, want %d", r, startReserve-5*types.ETH)
 	}
 	st, _ := l.GetStake(worker)
 	if st.Available != 5*types.ETH {
@@ -272,7 +272,7 @@ func TestStubFederation_PoolJoinLeave(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RegisterPool: %v", err)
 	}
-	if err := f.JoinPool(worker, poolID, nil); err != nil {
+	if err := f.JoinPoolAs(worker, poolID, []byte("attest")); err != nil {
 		t.Fatalf("JoinPool: %v", err)
 	}
 	gotPool, ok := f.PoolOf(worker)
@@ -282,7 +282,7 @@ func TestStubFederation_PoolJoinLeave(t *testing.T) {
 	if f.PoolTaxRate(poolID) != 0.005 {
 		t.Fatalf("PoolTaxRate: got %f, want 0.005", f.PoolTaxRate(poolID))
 	}
-	if err := f.LeavePool(worker); err != nil {
+	if err := f.LeavePoolAs(worker); err != nil {
 		t.Fatalf("LeavePool: %v", err)
 	}
 	if _, ok := f.PoolOf(worker); ok {
@@ -320,7 +320,7 @@ func TestStubFederation_ReputationAndCap(t *testing.T) {
 	// Pooled: solo cap + endorsement + earned.
 	pooled := types.NodeID("pooled")
 	poolID, _ := f.RegisterPool("op", iface.PoolParams{Operator: "op"})
-	if err := f.JoinPool(pooled, poolID, nil); err != nil {
+	if err := f.JoinPoolAs(pooled, poolID, []byte("attest")); err != nil {
 		t.Fatalf("JoinPool: %v", err)
 	}
 	if err := f.SetPoolEndorsement(poolID, pooled, 250); err != nil {
