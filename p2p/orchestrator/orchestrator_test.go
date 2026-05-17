@@ -1,0 +1,596 @@
+package orchestrator
+
+import (
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sirus20x6/adamaton-core/p2p/iface"
+	"github.com/sirus20x6/adamaton-core/p2p/types"
+)
+
+// ---------- Inline stubs (no testharness dependency) ----------
+
+// settleCall records arguments passed to LedgerEngine.SettleJob so tests can
+// assert exact rates / values without inspecting the orchestrator internals.
+type settleCall struct {
+	jobID          types.JobID
+	worker         types.NodeID
+	value          types.Money
+	networkTaxRate float64
+	poolTaxRate    float64
+}
+
+// releaseCall records arguments passed to LedgerEngine.ReleaseFromJob.
+type releaseCall struct {
+	jobID         types.JobID
+	slashFraction float64
+}
+
+// fakeLedger is a minimal in-memory iface.LedgerEngine. Behavior is
+// controlled by the public fields; method calls are recorded so tests can
+// assert on call shape.
+type fakeLedger struct {
+	mu sync.Mutex
+
+	netTax float64
+
+	// Optional injected errors.
+	lockErr    error
+	releaseErr error
+	settleErr  error
+
+	// What ReleaseFromJob returns for `slashed` (so we can assert
+	// Outcome.Slashed without computing inside the stub).
+	releaseSlashedFor func(slashFraction float64) types.Money
+
+	// What SettleJob returns for `paid`.
+	settlePaid types.Money
+
+	locks     map[types.JobID]types.Money
+	reserve   types.Money
+	settles   []settleCall
+	releases  []releaseCall
+	lockCalls []struct {
+		node   types.NodeID
+		jobID  types.JobID
+		amount types.Money
+	}
+}
+
+func newFakeLedger() *fakeLedger {
+	return &fakeLedger{
+		netTax: 0.01, // 1% network tax
+		locks:  map[types.JobID]types.Money{},
+		releaseSlashedFor: func(sf float64) types.Money {
+			// Default: pretend the lock was 10x value=10 USDC → 100 USDC,
+			// and slash that fraction.
+			return types.Money(float64(100*types.USDC) * sf)
+		},
+		settlePaid: 99 * types.MicroUSDC * 10_000, // arbitrary positive default
+	}
+}
+
+func (f *fakeLedger) DepositStake(types.NodeID, types.Money) error  { return nil }
+func (f *fakeLedger) WithdrawStake(types.NodeID, types.Money) error { return nil }
+func (f *fakeLedger) GetStake(types.NodeID) (types.Stake, error) {
+	return types.Stake{}, nil
+}
+
+func (f *fakeLedger) LockForJob(node types.NodeID, jobID types.JobID, amount types.Money) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lockCalls = append(f.lockCalls, struct {
+		node   types.NodeID
+		jobID  types.JobID
+		amount types.Money
+	}{node, jobID, amount})
+	if f.lockErr != nil {
+		return f.lockErr
+	}
+	f.locks[jobID] = amount
+	return nil
+}
+
+func (f *fakeLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (slashed, returned types.Money, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.releases = append(f.releases, releaseCall{jobID: jobID, slashFraction: slashFraction})
+	if f.releaseErr != nil {
+		return 0, 0, f.releaseErr
+	}
+	lock := f.locks[jobID]
+	slashed = f.releaseSlashedFor(slashFraction)
+	returned = lock - slashed
+	if returned < 0 {
+		returned = 0
+	}
+	delete(f.locks, jobID)
+	f.reserve += slashed
+	return slashed, returned, nil
+}
+
+func (f *fakeLedger) SettleJob(jobID types.JobID, worker types.NodeID, value types.Money,
+	networkTaxRate, poolTaxRate float64) (paid types.Money, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.settles = append(f.settles, settleCall{
+		jobID:          jobID,
+		worker:         worker,
+		value:          value,
+		networkTaxRate: networkTaxRate,
+		poolTaxRate:    poolTaxRate,
+	})
+	if f.settleErr != nil {
+		return 0, f.settleErr
+	}
+	return f.settlePaid, nil
+}
+
+func (f *fakeLedger) NetworkTaxRate() float64                                   { return f.netTax }
+func (f *fakeLedger) UpdateNetworkTaxRate(newRate float64) error                { f.netTax = newRate; return nil }
+func (f *fakeLedger) InsuranceReserve() types.Money                             { return f.reserve }
+func (f *fakeLedger) PayoutFromReserve(types.NodeID, types.Money, string) error { return nil }
+
+var _ iface.LedgerEngine = (*fakeLedger)(nil)
+
+// ---------- Audit stub ----------
+
+type fakeAudit struct {
+	mu sync.Mutex
+
+	// Configuration:
+	severity       float64 // severity returned by the audit
+	pass           bool    // pass returned by the audit
+	audited        bool    // whether SubmitJobForAudit reports audited=true
+	submitErr      error
+	forceErr       error
+	forceCalled    int
+	submitCalled   int
+	reportFraudCnt int
+}
+
+func (a *fakeAudit) makeOutcome(job types.Job) *types.AuditOutcome {
+	return &types.AuditOutcome{
+		ID:          types.AuditID("audit-" + string(job.ID)),
+		JobID:       job.ID,
+		Similarity:  1.0 - a.severity,
+		Pass:        a.pass,
+		Severity:    a.severity,
+		PerformedAt: time.Now(),
+	}
+}
+
+func (a *fakeAudit) SubmitJobForAudit(job types.Job, receipt types.JobReceipt) (bool, *types.AuditOutcome, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.submitCalled++
+	if a.submitErr != nil {
+		return false, nil, a.submitErr
+	}
+	if !a.audited {
+		return false, nil, nil
+	}
+	return true, a.makeOutcome(job), nil
+}
+
+func (a *fakeAudit) ForceAudit(job types.Job, receipt types.JobReceipt) (types.AuditOutcome, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.forceCalled++
+	if a.forceErr != nil {
+		return types.AuditOutcome{}, a.forceErr
+	}
+	return *a.makeOutcome(job), nil
+}
+
+func (a *fakeAudit) CurrentAuditRate(types.JobCategory, types.NodeID) float64 { return 0 }
+
+func (a *fakeAudit) ReportDetectedFraud(types.AuditOutcome) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reportFraudCnt++
+}
+
+func (a *fakeAudit) RegisterVerifier(types.NodeID, int64, types.PoolID) error { return nil }
+func (a *fakeAudit) SetReferenceComputer(iface.ReferenceComputer)             {}
+
+var _ iface.AuditEngine = (*fakeAudit)(nil)
+
+// ---------- Federation stub ----------
+
+type fakeFederation struct {
+	mu sync.Mutex
+
+	repCap          int64
+	poolForNode     map[types.NodeID]types.PoolID
+	poolTax         map[types.PoolID]float64
+	emittedKinds    []string
+	emitted         []types.TelemetryEvent
+	recordedSettles []struct {
+		pool  types.PoolID
+		value types.Money
+	}
+	onAuditCalled int
+}
+
+func newFakeFederation(repCap int64) *fakeFederation {
+	return &fakeFederation{
+		repCap:      repCap,
+		poolForNode: map[types.NodeID]types.PoolID{},
+		poolTax:     map[types.PoolID]float64{},
+	}
+}
+
+func (f *fakeFederation) RegisterPool(types.NodeID, iface.PoolParams) (types.PoolID, error) {
+	return "", nil
+}
+func (f *fakeFederation) JoinPool(types.NodeID, types.PoolID, []byte) error { return nil }
+func (f *fakeFederation) LeavePool(types.NodeID) error                      { return nil }
+func (f *fakeFederation) GetPool(types.PoolID) (types.Pool, error)          { return types.Pool{}, nil }
+func (f *fakeFederation) PoolOf(node types.NodeID) (types.PoolID, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, ok := f.poolForNode[node]
+	return p, ok
+}
+func (f *fakeFederation) PoolTaxRate(pool types.PoolID) float64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.poolTax[pool]
+}
+
+func (f *fakeFederation) GetReputation(types.NodeID) (types.Reputation, error) {
+	return types.Reputation{}, nil
+}
+func (f *fakeFederation) AddDonationCredit(types.NodeID, types.Money) error { return nil }
+func (f *fakeFederation) OnAuditOutcome(types.AuditOutcome) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onAuditCalled++
+	return nil
+}
+
+func (f *fakeFederation) EffectiveReputationCap(types.NodeID) int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.repCap
+}
+
+func (f *fakeFederation) SetPoolEndorsement(types.PoolID, types.NodeID, int64) error { return nil }
+func (f *fakeFederation) RevokePoolEndorsement(types.NodeID) error                   { return nil }
+
+func (f *fakeFederation) RecordSettlement(pool types.PoolID, value types.Money) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordedSettles = append(f.recordedSettles, struct {
+		pool  types.PoolID
+		value types.Money
+	}{pool, value})
+	return nil
+}
+
+func (f *fakeFederation) EmitEvent(event types.TelemetryEvent) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.emittedKinds = append(f.emittedKinds, event.Kind)
+	f.emitted = append(f.emitted, event)
+	return nil
+}
+
+func (f *fakeFederation) DrainEvents() []types.TelemetryEvent {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.emitted
+	f.emitted = nil
+	return out
+}
+
+var _ iface.FederationEngine = (*fakeFederation)(nil)
+
+// ---------- Provider stub ----------
+
+type fakeProvider struct {
+	runErr   error
+	output   []byte
+	runCalls int
+}
+
+func (p *fakeProvider) Quote(job types.Job) (types.Money, bool) {
+	return job.Value, true
+}
+
+func (p *fakeProvider) Run(job types.Job) (types.JobReceipt, error) {
+	p.runCalls++
+	if p.runErr != nil {
+		return types.JobReceipt{}, p.runErr
+	}
+	return types.JobReceipt{
+		JobID:  job.ID,
+		Worker: job.Worker,
+		Output: p.output,
+		DoneAt: time.Now(),
+	}, nil
+}
+
+var _ iface.ComputeProvider = (*fakeProvider)(nil)
+
+// ---------- Helpers ----------
+
+func newTestOrchestrator(t *testing.T) (*Orchestrator, *fakeLedger, *fakeAudit, *fakeFederation, *fakeProvider) {
+	t.Helper()
+	l := newFakeLedger()
+	a := &fakeAudit{audited: true, pass: true, severity: 0}
+	f := newFakeFederation(1_000_000) // generous rep cap
+	p := &fakeProvider{output: []byte("vector-bytes")}
+	o := &Orchestrator{
+		Ledger:     l,
+		Audit:      a,
+		Federation: f,
+		Provider:   p,
+		Config:     DefaultConfig(),
+	}
+	return o, l, a, f, p
+}
+
+func makeJob(id types.JobID, value types.Money) types.Job {
+	return types.Job{
+		ID:        id,
+		Category:  types.JobEmbedding,
+		Model:     "BGE-M3",
+		Precision: types.PrecisionFP16,
+		Payload:   []byte("input"),
+		Value:     value,
+		OfferedAt: time.Now(),
+		Publisher: "publisher-1",
+		Worker:    "worker-1",
+	}
+}
+
+func containsKind(kinds []string, want string) bool {
+	for _, k := range kinds {
+		if k == want {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------- Tests ----------
+
+// 1. Happy path.
+func TestSubmit_HappyPath(t *testing.T) {
+	o, l, a, f, p := newTestOrchestrator(t)
+	a.audited = true
+	a.pass = true
+	a.severity = 0
+
+	job := makeJob("job-happy", 10*types.USDC)
+	out, err := o.Submit(job)
+	if err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+
+	if out.Audit == nil || !out.Audit.Pass {
+		t.Errorf("expected audit pass; got Audit=%+v", out.Audit)
+	}
+	if out.SlashFraction != 0 {
+		t.Errorf("expected SlashFraction=0, got %v", out.SlashFraction)
+	}
+	if out.PaidToWorker <= 0 {
+		t.Errorf("expected PaidToWorker>0, got %v", out.PaidToWorker)
+	}
+	if out.Slashed != 0 {
+		t.Errorf("expected Slashed=0, got %v", out.Slashed)
+	}
+	if p.runCalls != 1 {
+		t.Errorf("expected provider.Run called once, got %d", p.runCalls)
+	}
+	if len(l.settles) != 1 {
+		t.Fatalf("expected exactly 1 SettleJob call, got %d", len(l.settles))
+	}
+	sc := l.settles[0]
+	if sc.value != job.Value {
+		t.Errorf("SettleJob value: want %d got %d", job.Value, sc.value)
+	}
+	if sc.networkTaxRate != l.netTax {
+		t.Errorf("SettleJob networkTaxRate: want %v got %v", l.netTax, sc.networkTaxRate)
+	}
+	if sc.poolTaxRate != 0.0 {
+		t.Errorf("SettleJob poolTaxRate: want 0 (solo worker) got %v", sc.poolTaxRate)
+	}
+	if sc.worker != job.Worker {
+		t.Errorf("SettleJob worker: want %q got %q", job.Worker, sc.worker)
+	}
+	// Lock amount: 10 USDC * 10 multiplier = 100 USDC
+	if len(l.lockCalls) != 1 {
+		t.Fatalf("expected 1 LockForJob call, got %d", len(l.lockCalls))
+	}
+	if got, want := l.lockCalls[0].amount, types.Money(10*10*types.USDC); got != want {
+		t.Errorf("LockForJob amount: want %d got %d", want, got)
+	}
+	if f.onAuditCalled != 1 {
+		t.Errorf("expected OnAuditOutcome called once, got %d", f.onAuditCalled)
+	}
+	if !containsKind(f.emittedKinds, "audit_pass") {
+		t.Errorf("expected audit_pass telemetry; emitted=%v", f.emittedKinds)
+	}
+	if !containsKind(f.emittedKinds, "job_settled") {
+		t.Errorf("expected job_settled telemetry; emitted=%v", f.emittedKinds)
+	}
+}
+
+// 2. Audit fails with full slash (severity=1.0).
+func TestSubmit_AuditFailFullSlash(t *testing.T) {
+	o, l, a, f, _ := newTestOrchestrator(t)
+	a.audited = true
+	a.pass = false
+	a.severity = 1.0
+
+	job := makeJob("job-full-slash", 10*types.USDC)
+	out, err := o.Submit(job)
+	if err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+
+	if out.SlashFraction != 1.0 {
+		t.Errorf("expected SlashFraction=1.0, got %v", out.SlashFraction)
+	}
+	if out.PaidToWorker != 0 {
+		t.Errorf("expected PaidToWorker=0, got %v", out.PaidToWorker)
+	}
+	if out.Slashed <= 0 {
+		t.Errorf("expected Slashed>0, got %v", out.Slashed)
+	}
+	if len(l.settles) != 0 {
+		t.Errorf("expected SettleJob NOT called on full slash, got %d calls", len(l.settles))
+	}
+	// ReleaseFromJob must have been called with slashFraction=1
+	if len(l.releases) != 1 {
+		t.Fatalf("expected 1 ReleaseFromJob, got %d", len(l.releases))
+	}
+	if l.releases[0].slashFraction != 1.0 {
+		t.Errorf("ReleaseFromJob slashFraction: want 1.0 got %v", l.releases[0].slashFraction)
+	}
+	if !containsKind(f.emittedKinds, "audit_fail") {
+		t.Errorf("expected audit_fail telemetry; emitted=%v", f.emittedKinds)
+	}
+	if !containsKind(f.emittedKinds, "job_slashed") {
+		t.Errorf("expected job_slashed telemetry; emitted=%v", f.emittedKinds)
+	}
+	if a.reportFraudCnt != 1 {
+		t.Errorf("expected ReportDetectedFraud called once, got %d", a.reportFraudCnt)
+	}
+}
+
+// 3. Audit fails with partial slash (severity=0.5 -> slashFraction=0.75).
+func TestSubmit_AuditFailPartialSlash(t *testing.T) {
+	o, _, a, _, _ := newTestOrchestrator(t)
+	a.audited = true
+	a.pass = false
+	a.severity = 0.5
+
+	job := makeJob("job-partial", 10*types.USDC)
+	out, err := o.Submit(job)
+	if err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+	if out.SlashFraction != 0.75 {
+		t.Errorf("expected SlashFraction=0.75 (0.5 + 0.5/2), got %v", out.SlashFraction)
+	}
+}
+
+// 4. High-value job (>= threshold) forces audit.
+func TestSubmit_HighValueForcesAudit(t *testing.T) {
+	o, _, a, _, _ := newTestOrchestrator(t)
+	a.audited = false // would normally skip; ForceAudit bypasses
+	a.pass = true
+	a.severity = 0
+
+	job := makeJob("job-high-val", 200*types.USDC) // > 100 USDC threshold
+	_, err := o.Submit(job)
+	if err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+	if a.forceCalled != 1 {
+		t.Errorf("expected ForceAudit called once, got %d", a.forceCalled)
+	}
+	if a.submitCalled != 0 {
+		t.Errorf("expected SubmitJobForAudit NOT called, got %d", a.submitCalled)
+	}
+}
+
+// 5. Reputation cap rejection.
+func TestSubmit_ReputationCapInsufficient(t *testing.T) {
+	o, l, _, _, p := newTestOrchestrator(t)
+	// Federation reports rep cap of 5 score-units. Job worth 50 USDC needs cap >= 50.
+	o.Federation.(*fakeFederation).repCap = 5
+
+	job := makeJob("job-low-rep", 50*types.USDC)
+	_, err := o.Submit(job)
+	if err == nil {
+		t.Fatalf("expected reputation cap error, got nil")
+	}
+	if !errors.Is(err, ErrReputationCapInsufficient) {
+		t.Errorf("expected error to wrap ErrReputationCapInsufficient, got: %v", err)
+	}
+	if len(l.lockCalls) != 0 {
+		t.Errorf("expected LockForJob NOT called on rep rejection, got %d", len(l.lockCalls))
+	}
+	if p.runCalls != 0 {
+		t.Errorf("expected provider.Run NOT called, got %d", p.runCalls)
+	}
+}
+
+// 6. LockForJob error propagates.
+func TestSubmit_LockForJobErrorPropagates(t *testing.T) {
+	o, l, _, _, p := newTestOrchestrator(t)
+	lockErr := errors.New("insufficient stake")
+	l.lockErr = lockErr
+
+	job := makeJob("job-no-stake", 10*types.USDC)
+	_, err := o.Submit(job)
+	if err == nil {
+		t.Fatalf("expected lock error, got nil")
+	}
+	if !errors.Is(err, lockErr) {
+		t.Errorf("expected wrapped lock error, got: %v", err)
+	}
+	if p.runCalls != 0 {
+		t.Errorf("expected provider.Run NOT called when lock fails, got %d", p.runCalls)
+	}
+	if len(l.settles) != 0 {
+		t.Errorf("expected no settlement on lock failure, got %d", len(l.settles))
+	}
+}
+
+// 7. Provider.Run error releases lock with slashFraction=0; no settle.
+func TestSubmit_ProviderRunErrorReleasesLock(t *testing.T) {
+	o, l, _, _, p := newTestOrchestrator(t)
+	runErr := errors.New("worker disconnected")
+	p.runErr = runErr
+
+	job := makeJob("job-disconnect", 10*types.USDC)
+	_, err := o.Submit(job)
+	if err == nil {
+		t.Fatalf("expected run error, got nil")
+	}
+	if !errors.Is(err, runErr) {
+		t.Errorf("expected wrapped run error, got: %v", err)
+	}
+	if len(l.releases) != 1 {
+		t.Fatalf("expected ReleaseFromJob to be called once after provider failure, got %d", len(l.releases))
+	}
+	if l.releases[0].slashFraction != 0 {
+		t.Errorf("expected release with slashFraction=0, got %v", l.releases[0].slashFraction)
+	}
+	if len(l.settles) != 0 {
+		t.Errorf("expected no settlement on provider error, got %d", len(l.settles))
+	}
+}
+
+// 8. Telemetry events emitted in expected sequence on happy path.
+func TestSubmit_TelemetrySequence(t *testing.T) {
+	o, _, a, f, _ := newTestOrchestrator(t)
+	a.audited = true
+	a.pass = true
+	a.severity = 0
+
+	job := makeJob("job-telemetry", 10*types.USDC)
+	if _, err := o.Submit(job); err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+
+	kinds := f.emittedKinds
+	// Expected ordering: job_offered, audit_pass, job_settled (no slash, no reject).
+	want := []string{"job_offered", "audit_pass", "job_settled"}
+	if len(kinds) != len(want) {
+		t.Fatalf("telemetry kinds mismatch: got %v want %v", kinds, want)
+	}
+	for i, w := range want {
+		if kinds[i] != w {
+			t.Errorf("telemetry[%d]: got %q want %q (full=%v)", i, kinds[i], w, kinds)
+		}
+	}
+}
