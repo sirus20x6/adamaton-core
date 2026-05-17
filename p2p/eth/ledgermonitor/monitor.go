@@ -161,6 +161,8 @@ func New(client *eth.Client) *Monitor {
 			Namespace:                  "ledgermonitor",
 			SecondsSinceLastMetricName: "adamaton_ledger_seconds_since_last_event",
 			SecondsSinceLastMetricHelp: "Seconds since the most recent Ledger event of any kind; -1 if none seen yet.",
+			RPCReachableMetricName:     "adamaton_ledger_rpc_reachable",
+			RPCReachableMetricHelp:     "1 if the most recent HealthCheck reached the RPC, 0 otherwise.",
 		}),
 		stakes: make(map[string]*StakeSnapshot),
 		jobs:   make(map[string]*JobLifecycle),

@@ -1,0 +1,98 @@
+---
+# Prometheus alerting rules for the Adamaton federation-monitor daemon
+# (p2p/eth/federationmonitor). Each alert maps 1:1 to a `## Alarm:` heading
+# in docs/RUNBOOK-FEDERATION.md; the runbook_url annotation points at the
+# anchor that GitHub-style markdown renders for that heading so the
+# on-call engineer lands directly on the recovery steps.
+#
+# Metric names referenced below are registered in
+# p2p/eth/federationmonitor/monitor.go:
+#   - adamaton_federation_credit_extended_wei_total      (Counter)
+#   - adamaton_federation_credit_repaid_wei_total        (Counter)
+#   - adamaton_federation_donations_credited_wei_total   (Counter)
+#   - adamaton_federation_reputation_updates_total       (Counter)
+#   - adamaton_federation_identity_burns_total           (Counter)
+#   - adamaton_federation_pool_registrations_total       (Counter)
+#   - adamaton_federation_pool_joins_total               (Counter)
+#   - adamaton_federation_pool_leaves_total              (Counter)
+#   - adamaton_federation_seconds_since_last_event       (GaugeFunc)
+#
+# FederationRepBridgeStalled also references the audit-monitor metric
+# adamaton_audit_outcomes_total — both daemons must be scraped by the
+# same Prometheus for that rule to evaluate.
+groups:
+  - name: adamaton_federation_v1_0
+    rules:
+      - alert: FederationEventsStuck
+        expr: adamaton_federation_seconds_since_last_event > 1800
+        for: 30m
+        labels:
+          severity: warning
+          subsystem: federation
+        annotations:
+          summary: "Federation monitor saw no on-chain event in 30 min"
+          runbook_url: "{{ $externalURL }}/path-to-runbook#alarm-adamaton_federation_seconds_since_last_event--1800"
+          description: "{{ $value | humanizeDuration }} since the last Federation event observed on {{ $labels.instance }}. Federation should see steady traffic during normal operation — reps update on each completed job, donations credit as users tip workers, and credit extends/repays through the lifecycle of every paid job. Check: (1) is the publisher/orchestrator wedged (no new jobs being submitted), (2) is the audit→federation bridge broken (audit-monitor still firing OutcomePosted but no RepUpdated here — escalate to FederationRepBridgeStalled), (3) is the WS subscription stale (restart the daemon)."
+
+      - alert: FederationIdentityBurnSeen
+        expr: increase(adamaton_federation_identity_burns_total[1h]) > 0
+        for: 5m
+        labels:
+          severity: info
+          subsystem: federation
+        annotations:
+          summary: "IdentityBurned event observed on the Federation contract"
+          runbook_url: "{{ $externalURL }}/path-to-runbook#alarm-rateadamaton_federation_identity_burns_total1h--0"
+          description: "adamaton_federation_identity_burns_total incremented in the last hour on {{ $labels.instance }} (value: {{ $value }}). Identity burns are rare and serious — a node's burned flag has been flipped to true, locking it out of further participation. May be a legitimate auto-slash (accumulated defaults crossed the threshold), an admin action (founder/admin called burnIdentity directly), or an attack/exploit (compromised admin role, or default-injection inducing artificial burns). Severity is info because this needs human review with a different paging policy than rate-spike alerts: rare-and-serious wants a clear, non-noisy signal that lands on the on-call queue, not a continuous-spike pager."
+
+      - alert: FederationCreditStorm
+        # Threshold rationale: v1.0 DefaultGenesis sets the per-node max
+        # credit policy at 0.005 ETH = 5e15 wei. An extension rate of
+        # 1e16 wei/sec means we are observing roughly 2x the per-node
+        # max in a single second across the entire network — a meaningful
+        # spike that is well above any plausible steady-state cadence
+        # for v1.0 (typical job batches extend at sub-1e15 wei/s). If
+        # the per-node max changes in a future release the threshold
+        # should track it (order-of-magnitude above per-node max).
+        expr: rate(adamaton_federation_credit_extended_wei_total[5m]) > 1e16
+        for: 5m
+        labels:
+          severity: critical
+          subsystem: federation
+        annotations:
+          summary: "Federation credit-extension rate is spiking (credit storm)"
+          runbook_url: "{{ $externalURL }}/path-to-runbook#alarm-high-credit-extension-burst-rateadamaton_federation_credit_extended_wei_total5m-spike"
+          description: "Credit extension rate on {{ $labels.instance }} is {{ $value }} wei/sec over the last 5m, exceeding the v1.0 burst threshold of 1e16 wei/sec (2x the DefaultGenesis per-node max of 5e15 wei). Likely causes: (1) legitimate burst — a high-value publisher kicked off a large batch and credit lines extended to cover worker float (sanity-check the largest positions in /credit_lines), (2) buggy auto-extender — a creditor's off-chain bot is mis-configured and re-extending in a loop, (3) credit policy mis-set — a setCreditPolicy with an unreasonably high perNodeMaxWei was accepted and an attacker is matching it to drain reputation collateral. Runbook covers the cap-the-policy + pause-the-bot recovery path."
+
+      - alert: FederationRepBridgeStalled
+        expr: rate(adamaton_federation_reputation_updates_total[10m]) == 0 and rate(adamaton_audit_outcomes_total[10m]) > 0
+        for: 10m
+        labels:
+          severity: critical
+          subsystem: federation
+        annotations:
+          summary: "Audit outcomes are firing but no RepUpdated events on Federation"
+          runbook_url: "{{ $externalURL }}/path-to-runbook#alarm-no-repupdated-events-but-audits-are-firing"
+          description: "The audit→federation reputation bridge is silently broken on {{ $labels.instance }}. adamaton_audit_outcomes_total is rising at a healthy rate but adamaton_federation_reputation_updates_total is flat over the last 10m. Audits are producing verdicts but those verdicts are not making it into on-chain reputation. Likely causes: (1) BountyOrchestrator's audit-outcome handler is no-op after a refactor (most common), (2) federation signer not configured on the orchestrator (missing/unfunded EOA with the right role on Federation), (3) Federation role check rejecting the orchestrator. Requires a code-level fix in the platform repo's orchestrator; the runbook covers the patch + replay procedure. Requires both audit-monitor and federation-monitor to be scraped by the same Prometheus instance."
+
+      - alert: FederationPoolExodus
+        expr: rate(adamaton_federation_pool_leaves_total[1h]) - rate(adamaton_federation_pool_joins_total[1h]) > 0
+        for: 1h
+        labels:
+          severity: warning
+          subsystem: federation
+        annotations:
+          summary: "Pool leaves outpacing joins — federation-wide worker exodus"
+          runbook_url: "{{ $externalURL }}/path-to-runbook#alarm-pool-registrations-going-to-zero--pool-sizes-shrinking"
+          description: "Pool leave rate exceeds join rate by {{ $value }} events/sec over the last 1h on {{ $labels.instance }}. Pool sizes are contracting — operators (and their workers) are leaving the federation faster than new ones are joining. Likely causes: (1) workers being slashed (cross-reference adamaton_ledger_jobs_slashed_total), (2) pool operators raising tax_bps and triggering an exodus, (3) operator-side reputation damage making pools unattractive, (4) external cause (off-chain incident draining the fleet). No on-chain remediation in v1.0; operator-side actions are contacting the pool operator, investigating slashing causes, or escalating to governance for coordinated-attack patterns."
+
+      - alert: FederationMonitorDegraded
+        expr: up{job="federation-monitor"} == 0 or absent(adamaton_federation_seconds_since_last_event)
+        for: 5m
+        labels:
+          severity: critical
+          subsystem: federation
+        annotations:
+          summary: "federation-monitor daemon is down or not exporting metrics"
+          runbook_url: "{{ $externalURL }}/path-to-runbook#alarm-health-returning-non-200"
+          description: "Either the daemon is unreachable (up == 0: process crashed, host down, scrape target wrong) or the scrape succeeded but no federation metrics are registered (absent(adamaton_federation_seconds_since_last_event): daemon started without binding the Monitor registry, or the /metrics handler is misconfigured). The daemon's /health endpoint can't be observed directly by Prometheus; it returns non-200 whenever the most recent RPC poll failed, so a real RPC outage will surface here through the daemon's own crash/restart loop or through the missing-metrics branch. Follow the runbook: confirm RPC liveness with `cast chain-id`, fall back to the secondary RPC if the primary is down, and restart the daemon to rebuild the per-URL eth-client cache. While the daemon is offline, federation events that occur during the blackout will be visible once the daemon catches up via --from-block <last-known-head>."

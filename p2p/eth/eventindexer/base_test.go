@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // newTestBase constructs a Base with no client (the Client field is
@@ -182,6 +185,64 @@ func TestBase_HealthEndpointJSON(t *testing.T) {
 	if body2["rpc_reachable"] != false {
 		t.Errorf(`(down) rpc_reachable = %v, want false`, body2["rpc_reachable"])
 	}
+}
+
+func TestBase_RPCReachableGauge(t *testing.T) {
+	b := NewBase(Config{
+		Client:                     nil,
+		Namespace:                  "test",
+		SecondsSinceLastMetricName: "adamaton_test_seconds_since_last_event_rpcgauge",
+		SecondsSinceLastMetricHelp: "Test gauge.",
+		RPCReachableMetricName:     "adamaton_test_rpc_reachable",
+		RPCReachableMetricHelp:     "1 if the most recent HealthCheck reached the RPC, 0 otherwise.",
+	})
+
+	// Sanity: the GaugeFunc was registered.
+	if b.rpcReachableGauge == nil {
+		t.Fatalf("rpcReachableGauge is nil; gauge was not registered")
+	}
+
+	// The metric must be exposed by the registry.
+	mfs, err := b.Registry().Gather()
+	if err != nil {
+		t.Fatalf("Registry.Gather: %v", err)
+	}
+	found := false
+	for _, mf := range mfs {
+		if mf.GetName() == "adamaton_test_rpc_reachable" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("registry does not expose adamaton_test_rpc_reachable; got: %v", metricNames(mfs))
+	}
+
+	// NewBase defaults rpcReachable to true → gauge should read 1.
+	if got := testutil.ToFloat64(b.rpcReachableGauge); got != 1 {
+		t.Errorf("initial gauge = %v, want 1", got)
+	}
+
+	// Flip to down → gauge should read 0.
+	b.markRPCDown()
+	if got := testutil.ToFloat64(b.rpcReachableGauge); got != 0 {
+		t.Errorf("after markRPCDown gauge = %v, want 0", got)
+	}
+
+	// Flip back up → gauge should read 1.
+	b.markRPCUp()
+	if got := testutil.ToFloat64(b.rpcReachableGauge); got != 1 {
+		t.Errorf("after markRPCUp gauge = %v, want 1", got)
+	}
+}
+
+// metricNames is a small helper for assertion diagnostics.
+func metricNames(mfs []*dto.MetricFamily) []string {
+	out := make([]string, 0, len(mfs))
+	for _, mf := range mfs {
+		out = append(out, mf.GetName())
+	}
+	return out
 }
 
 func TestBase_MetricsEndpointHasGauge(t *testing.T) {
