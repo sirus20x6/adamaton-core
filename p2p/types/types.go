@@ -1,8 +1,4 @@
-// Package types defines the shared value types used across the p2p stack.
-//
-// These types are part of the frozen v0 interface contract documented in
-// docs/p2p-plan/01-contracts.md. The contract is shared by the Ledger,
-// Audit, and Federation engines plus the Orchestrator that drives them.
+// Package types defines shared types for the P2P compute network. See docs/p2p-plan/01-contracts.md for the canonical contract.
 package types
 
 import "time"
@@ -78,6 +74,7 @@ type Reputation struct {
 type AuditOutcome struct {
 	ID          AuditID
 	JobID       JobID
+	Worker      NodeID // worker whose output was audited; AuditEngine populates from job.Worker
 	Verifiers   []NodeID
 	Similarity  float64 // 0..1 (1.0 = bit-exact)
 	Pass        bool

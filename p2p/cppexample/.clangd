@@ -1,0 +1,10 @@
+CompileFlags:
+  Add:
+    - -std=c++23
+    - -fno-exceptions
+    - -fno-rtti
+    - -Wall
+    - -Wextra
+    - -Wpedantic
+    - -Icxx/include
+    - -Icxx/third_party

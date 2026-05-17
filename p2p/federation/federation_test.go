@@ -110,6 +110,7 @@ func TestEndToEndLifecycle(t *testing.T) {
 		err := e.OnAuditOutcome(types.AuditOutcome{
 			ID:        types.AuditID(fmt.Sprintf("a-%d", i)),
 			JobID:     types.JobID(fmt.Sprintf("j-%d", i)),
+			Worker:    worker,
 			Verifiers: []types.NodeID{worker},
 			Pass:      true,
 		})
@@ -231,6 +232,7 @@ func TestConcurrentOps(t *testing.T) {
 				err := e.OnAuditOutcome(types.AuditOutcome{
 					ID:        types.AuditID(fmt.Sprintf("a-%d-%d", g, i)),
 					JobID:     types.JobID(fmt.Sprintf("j-%d-%d", g, i)),
+					Worker:    worker,
 					Verifiers: []types.NodeID{worker},
 					Pass:      true,
 				})

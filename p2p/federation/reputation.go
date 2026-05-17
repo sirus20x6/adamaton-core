@@ -58,14 +58,10 @@ func (e *Engine) AddDonationCredit(node types.NodeID, verifiedValue types.Money)
 // reputation. Pass=true increments EarnedScore by 1; Pass=false decrements
 // by 10 with a floor of 0. Always emits an audit_outcome_processed event.
 //
-// TEMP-V0 ATTRIBUTION GAP: types.AuditOutcome does not carry the worker's
-// NodeID, and this engine has no job→worker mapping. Until the interface
-// is revised, OnAuditOutcome treats outcome.Verifiers[0] as the worker by
-// convention — the orchestrator (which owns the job→worker map) MUST
-// arrange the call so this holds. When Verifiers is empty there is nothing
-// to attribute, so we emit and return.
-// TODO(p2p): extend types.AuditOutcome with an explicit Worker NodeID and
-// drop the Verifiers[0] convention.
+// The worker is read from outcome.Worker, which the AuditEngine populates
+// from job.Worker at audit creation time. If outcome.Worker is empty there
+// is nothing to attribute, so we emit and return (matching StubFederation
+// behavior — we don't attribute deltas to the zero-value node).
 func (e *Engine) OnAuditOutcome(outcome types.AuditOutcome) error {
 	if outcome.JobID == "" {
 		return errors.New("federation: OnAuditOutcome: empty JobID")
@@ -87,14 +83,14 @@ func (e *Engine) OnAuditOutcome(outcome types.AuditOutcome) error {
 		})
 	}
 
-	if len(outcome.Verifiers) == 0 {
+	if outcome.Worker == "" {
 		// Nothing to attribute. Still surface the event so observers see
 		// the audit completed.
 		emit()
 		return nil
 	}
 
-	worker := outcome.Verifiers[0] // TEMP-V0 convention; see godoc above.
+	worker := outcome.Worker
 	rec := e.getOrInitRepLocked(worker)
 	if outcome.Pass {
 		rec.earnedScore += 1

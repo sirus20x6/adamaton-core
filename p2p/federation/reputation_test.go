@@ -176,6 +176,7 @@ func TestOnAuditOutcome_PassIncrements(t *testing.T) {
 		err := e.OnAuditOutcome(types.AuditOutcome{
 			ID:        types.AuditID("a"),
 			JobID:     types.JobID("j"),
+			Worker:    n,
 			Verifiers: []types.NodeID{n},
 			Pass:      true,
 		})
@@ -201,6 +202,7 @@ func TestOnAuditOutcome_FailDecrementsWithFloor(t *testing.T) {
 		err := e.OnAuditOutcome(types.AuditOutcome{
 			ID:        types.AuditID("a"),
 			JobID:     types.JobID("j"),
+			Worker:    n,
 			Verifiers: []types.NodeID{n},
 			Pass:      false,
 		})
@@ -215,7 +217,7 @@ func TestOnAuditOutcome_FailDecrementsWithFloor(t *testing.T) {
 	}
 }
 
-// Scenario 5c: OnAuditOutcome rejects empty JobID; tolerates empty Verifiers.
+// Scenario 5c: OnAuditOutcome rejects empty JobID; tolerates empty Worker.
 func TestOnAuditOutcome_Validation(t *testing.T) {
 	e := New()
 
@@ -223,13 +225,13 @@ func TestOnAuditOutcome_Validation(t *testing.T) {
 		t.Fatalf("expected error on empty JobID")
 	}
 
-	// Empty Verifiers is OK — emit the event, no rep changes.
+	// Empty Worker is OK — emit the event, no rep changes.
 	if err := e.OnAuditOutcome(types.AuditOutcome{
 		ID:    types.AuditID("a"),
 		JobID: types.JobID("j"),
 		Pass:  true,
 	}); err != nil {
-		t.Fatalf("empty Verifiers should not error: %v", err)
+		t.Fatalf("empty Worker should not error: %v", err)
 	}
 
 	kinds := drainKinds(e)
