@@ -27,31 +27,70 @@ import (
 // stubLockedAmount tracks one locked stake commitment per (job, node) pair.
 type stubLockedAmount struct {
 	Node   types.NodeID
-	Amount types.Money
+	Amount types.Gwei
 }
 
 // StubLedger is an in-memory iface.LedgerEngine implementation suitable for
 // unit and integration tests. All operations are mutex-protected; multiple
 // orchestrator submissions can safely run in parallel.
+//
+// v1.0 iface tightening: DepositStake/WithdrawStake on iface no longer take
+// a node arg (they attribute to the engine's bound signer, mirroring
+// msg.sender on-chain). The stub still does multi-node bookkeeping
+// internally — tests that need to fund multiple nodes use the non-iface
+// DepositStakeAs / WithdrawStakeAs helpers, which is what the harness uses
+// from FundNode and the InitialBalances loop.
+//
+// Identity is the bound signer used by the iface methods; "" means
+// unset and the iface methods return an error if called.
 type StubLedger struct {
 	mu               sync.RWMutex
-	available        map[types.NodeID]types.Money
+	available        map[types.NodeID]types.Gwei
 	locked           map[types.JobID]stubLockedAmount
-	insuranceReserve types.Money
+	insuranceReserve types.Gwei
 	networkTaxRate   float64
+
+	// Identity is the node the iface methods (DepositStake/WithdrawStake)
+	// attribute their action to. Equivalent to the signer the on-chain
+	// adapter is built with. Set this via SetIdentity before exercising
+	// the iface methods, or use the *As helpers and leave it unset.
+	Identity types.NodeID
 }
 
 // NewStubLedger constructs a StubLedger with a default 1% network tax.
 func NewStubLedger() *StubLedger {
 	return &StubLedger{
-		available:      make(map[types.NodeID]types.Money),
+		available:      make(map[types.NodeID]types.Gwei),
 		locked:         make(map[types.JobID]stubLockedAmount),
 		networkTaxRate: 0.01,
 	}
 }
 
-// DepositStake credits node's available balance.
-func (s *StubLedger) DepositStake(node types.NodeID, amount types.Money) error {
+// SetIdentity binds the stub to a node identity for the iface methods.
+// Tests calling DepositStake/WithdrawStake via iface.LedgerEngine must
+// either set this or use the *As variants.
+func (s *StubLedger) SetIdentity(node types.NodeID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Identity = node
+}
+
+// DepositStake credits the engine's bound identity. Returns an error if no
+// identity is bound (use DepositStakeAs for multi-node test fixtures).
+func (s *StubLedger) DepositStake(amount types.Gwei) error {
+	s.mu.RLock()
+	id := s.Identity
+	s.mu.RUnlock()
+	if id == "" {
+		return errors.New("stub ledger: DepositStake called without bound identity; use DepositStakeAs or SetIdentity first")
+	}
+	return s.DepositStakeAs(id, amount)
+}
+
+// DepositStakeAs is the test-only helper that credits a specific node. The
+// harness and stub tests use this to fund multiple identities without
+// rebinding the stub's Identity between calls.
+func (s *StubLedger) DepositStakeAs(node types.NodeID, amount types.Gwei) error {
 	if amount <= 0 {
 		return fmt.Errorf("stub ledger: deposit must be positive, got %d", amount)
 	}
@@ -61,8 +100,19 @@ func (s *StubLedger) DepositStake(node types.NodeID, amount types.Money) error {
 	return nil
 }
 
-// WithdrawStake debits node's available balance.
-func (s *StubLedger) WithdrawStake(node types.NodeID, amount types.Money) error {
+// WithdrawStake debits the engine's bound identity.
+func (s *StubLedger) WithdrawStake(amount types.Gwei) error {
+	s.mu.RLock()
+	id := s.Identity
+	s.mu.RUnlock()
+	if id == "" {
+		return errors.New("stub ledger: WithdrawStake called without bound identity; use WithdrawStakeAs or SetIdentity first")
+	}
+	return s.WithdrawStakeAs(id, amount)
+}
+
+// WithdrawStakeAs is the test-only helper that debits a specific node.
+func (s *StubLedger) WithdrawStakeAs(node types.NodeID, amount types.Gwei) error {
 	if amount <= 0 {
 		return fmt.Errorf("stub ledger: withdraw must be positive, got %d", amount)
 	}
@@ -84,7 +134,7 @@ func (s *StubLedger) GetStake(node types.NodeID) (types.Stake, error) {
 	out := types.Stake{
 		NodeID:    node,
 		Available: s.available[node],
-		Locked:    make(map[types.JobID]types.Money),
+		Locked:    make(map[types.JobID]types.Gwei),
 	}
 	for jobID, la := range s.locked {
 		if la.Node == node {
@@ -96,7 +146,7 @@ func (s *StubLedger) GetStake(node types.NodeID) (types.Stake, error) {
 
 // LockForJob transfers amount from available -> locked-per-job. Errors if
 // the job is already locked or available is insufficient.
-func (s *StubLedger) LockForJob(node types.NodeID, jobID types.JobID, amount types.Money) error {
+func (s *StubLedger) LockForJob(node types.NodeID, jobID types.JobID, amount types.Gwei) error {
 	if amount <= 0 {
 		return fmt.Errorf("stub ledger: lock amount must be positive, got %d", amount)
 	}
@@ -118,7 +168,7 @@ func (s *StubLedger) LockForJob(node types.NodeID, jobID types.JobID, amount typ
 // how much goes to the insurance reserve vs. back to the worker's available.
 // The split is computed so the two parts sum exactly to the original lock
 // (no dust drift from rounding).
-func (s *StubLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (types.Money, types.Money, error) {
+func (s *StubLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (types.Gwei, types.Gwei, error) {
 	if slashFraction < 0 || slashFraction > 1 {
 		return 0, 0, fmt.Errorf("stub ledger: slashFraction %f out of [0,1]", slashFraction)
 	}
@@ -128,7 +178,7 @@ func (s *StubLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (t
 	if !exists {
 		return 0, 0, fmt.Errorf("stub ledger: no lock for job %s", jobID)
 	}
-	slashed := types.Money(math.Round(float64(la.Amount) * slashFraction))
+	slashed := types.Gwei(math.Round(float64(la.Amount) * slashFraction))
 	if slashed > la.Amount {
 		slashed = la.Amount
 	}
@@ -141,8 +191,8 @@ func (s *StubLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (t
 
 // SettleJob splits value across network tax, pool tax, and worker pay.
 // Tax shares flow into the insurance reserve. Returns the worker's payout.
-func (s *StubLedger) SettleJob(jobID types.JobID, worker types.NodeID, value types.Money,
-	networkTaxRate, poolTaxRate float64) (types.Money, error) {
+func (s *StubLedger) SettleJob(jobID types.JobID, worker types.NodeID, value types.Gwei,
+	networkTaxRate, poolTaxRate float64) (types.Gwei, error) {
 	if value <= 0 {
 		return 0, fmt.Errorf("stub ledger: settle value must be positive, got %d", value)
 	}
@@ -152,8 +202,8 @@ func (s *StubLedger) SettleJob(jobID types.JobID, worker types.NodeID, value typ
 	if poolTaxRate < 0 || poolTaxRate > 0.5 {
 		return 0, fmt.Errorf("stub ledger: poolTaxRate %f out of [0,0.5]", poolTaxRate)
 	}
-	networkTax := types.Money(math.Round(float64(value) * networkTaxRate))
-	poolTax := types.Money(math.Round(float64(value) * poolTaxRate))
+	networkTax := types.Gwei(math.Round(float64(value) * networkTaxRate))
+	poolTax := types.Gwei(math.Round(float64(value) * poolTaxRate))
 	paid := value - networkTax - poolTax
 	if paid <= 0 {
 		return 0, fmt.Errorf("stub ledger: settle paid amount non-positive after tax (value=%d, net=%d, pool=%d)",
@@ -168,11 +218,14 @@ func (s *StubLedger) SettleJob(jobID types.JobID, worker types.NodeID, value typ
 	return paid, nil
 }
 
-// NetworkTaxRate returns the current network tax rate.
-func (s *StubLedger) NetworkTaxRate() float64 {
+// NetworkTaxRate returns the current network tax rate. The error return is
+// always nil for the in-memory stub; it exists to satisfy the v1.0 iface,
+// which widened the signature so the on-chain adapter can propagate RPC
+// failures rather than silently degrade to 0.
+func (s *StubLedger) NetworkTaxRate() (float64, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.networkTaxRate
+	return s.networkTaxRate, nil
 }
 
 // UpdateNetworkTaxRate sets the rate, bounded to [0.005, 0.05] per the
@@ -187,16 +240,19 @@ func (s *StubLedger) UpdateNetworkTaxRate(newRate float64) error {
 	return nil
 }
 
-// InsuranceReserve returns the current reserve balance.
-func (s *StubLedger) InsuranceReserve() types.Money {
+// InsuranceReserve returns the current reserve balance. The error return is
+// always nil for the in-memory stub; it exists to satisfy the v1.0 iface,
+// which widened the signature so the on-chain adapter can propagate RPC
+// failures rather than silently degrade to 0.
+func (s *StubLedger) InsuranceReserve() (types.Gwei, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.insuranceReserve
+	return s.insuranceReserve, nil
 }
 
 // PayoutFromReserve debits the reserve and credits the recipient.
 // reason is captured only for log/audit clarity (not stored in v0 stub).
-func (s *StubLedger) PayoutFromReserve(to types.NodeID, amount types.Money, reason string) error {
+func (s *StubLedger) PayoutFromReserve(to types.NodeID, amount types.Gwei, reason string) error {
 	if amount <= 0 {
 		return fmt.Errorf("stub ledger: payout amount must be positive, got %d", amount)
 	}
@@ -325,20 +381,12 @@ func (s *StubAudit) SetReferenceComputer(rc iface.ReferenceComputer) {
 	s.referenceComputer = rc
 }
 
-// SetOnchainPoster stores poster (may be nil). The stub records it so
-// tests can assert wiring; it is not invoked by the stub.
+// SetOnchainPoster stores poster for tests that inspect what the orchestrator
+// would do at on-chain post time. The stub doesn't invoke it.
 func (s *StubAudit) SetOnchainPoster(poster iface.OnchainPoster) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onchainPoster = poster
-}
-
-// OnchainPoster returns the poster set by SetOnchainPoster. Test-only
-// helper; not part of iface.AuditEngine.
-func (s *StubAudit) OnchainPoster() iface.OnchainPoster {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.onchainPoster
 }
 
 // FraudCount returns the number of ReportDetectedFraud calls observed. Test-
@@ -408,6 +456,16 @@ const soloReputationCap int64 = 100
 //
 // OnAuditOutcome reads the worker NodeID directly from outcome.Worker
 // (populated by the AuditEngine from job.Worker at audit time).
+//
+// v1.0 iface tightening: JoinPool/LeavePool/SetPerClientCredit on iface no
+// longer take a node/client arg (they attribute to the engine's bound
+// signer, mirroring msg.sender on-chain). The stub still does multi-node
+// bookkeeping internally — tests use the non-iface JoinPoolAs / LeavePoolAs /
+// SetPerClientCreditAs helpers, which is what the harness uses for
+// multi-node fixtures.
+//
+// Identity is the bound signer used by the iface methods; "" means
+// unset and the iface methods return an error if called.
 type StubFederation struct {
 	mu sync.Mutex
 
@@ -417,24 +475,41 @@ type StubFederation struct {
 	reputations  map[types.NodeID]*types.Reputation
 	events       []types.TelemetryEvent
 
+	// Credit-line bookkeeping (v1.0).
+	creditPolicy        map[types.NodeID]stubCreditPolicy // per creditor
+	outstandingExposure map[types.NodeID]types.Gwei       // creditor → total outstanding
+	debt                map[stubDebtKey]types.Gwei        // (creditor, debtor) → outstanding
+
 	// poolCounter monotonically increases across RegisterPool calls so
 	// PoolIDs are stable in tests even when wall clock resolution would
 	// alias.
 	poolCounter int64
 
-	// v1.0 credit-line accounting (bootstrapped by Part C; Part B's real
-	// federation engine satisfies the same interface). All amounts in
-	// gwei (== Money in v0).
-	creditPolicies      map[types.NodeID]stubCreditPolicy
-	outstandingExposure map[types.NodeID]types.Gwei                  // creditor -> total outstanding
-	debts               map[types.NodeID]map[types.NodeID]types.Gwei // creditor -> debtor -> amount
+	// Identity is the node the iface methods (JoinPool/LeavePool/
+	// SetPerClientCredit) attribute their action to. Equivalent to the
+	// signer the on-chain adapter is built with. Set this via SetIdentity
+	// before exercising the iface methods, or use the *As helpers and
+	// leave it unset.
+	Identity types.NodeID
 }
 
-// stubCreditPolicy mirrors v1.0-part-A-contracts.md Federation.CreditPolicy.
-// Zero values mean "no credit extended"; a missing entry means the same.
+// SetIdentity binds the stub to a node identity for the iface methods.
+// Tests calling JoinPool/LeavePool/SetPerClientCredit via the iface must
+// either set this or use the *As variants.
+func (s *StubFederation) SetIdentity(node types.NodeID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Identity = node
+}
+
 type stubCreditPolicy struct {
 	PerNodeMax    types.Gwei
 	TotalExposure types.Gwei
+}
+
+type stubDebtKey struct {
+	Creditor types.NodeID
+	Debtor   types.NodeID
 }
 
 // NewStubFederation returns an empty StubFederation.
@@ -444,9 +519,9 @@ func NewStubFederation() *StubFederation {
 		nodePool:            make(map[types.NodeID]types.PoolID),
 		endorsements:        make(map[types.NodeID]int64),
 		reputations:         make(map[types.NodeID]*types.Reputation),
-		creditPolicies:      make(map[types.NodeID]stubCreditPolicy),
+		creditPolicy:        make(map[types.NodeID]stubCreditPolicy),
 		outstandingExposure: make(map[types.NodeID]types.Gwei),
-		debts:               make(map[types.NodeID]map[types.NodeID]types.Gwei),
+		debt:                make(map[stubDebtKey]types.Gwei),
 	}
 }
 
@@ -470,9 +545,21 @@ func (s *StubFederation) RegisterPool(operator types.NodeID, params iface.PoolPa
 	return id, nil
 }
 
-// JoinPool adds node to pool's member list. A node may only belong to one
-// pool at a time.
-func (s *StubFederation) JoinPool(node types.NodeID, pool types.PoolID, attestation []byte) error {
+// JoinPool joins the bound identity to a pool. Returns an error if no
+// identity is bound (use JoinPoolAs for multi-node test fixtures).
+func (s *StubFederation) JoinPool(pool types.PoolID, attestation []byte) error {
+	s.mu.Lock()
+	id := s.Identity
+	s.mu.Unlock()
+	if id == "" {
+		return errors.New("stub federation: JoinPool called without bound identity; use JoinPoolAs or SetIdentity first")
+	}
+	return s.JoinPoolAs(id, pool, attestation)
+}
+
+// JoinPoolAs is the test-only helper that adds a specific node to a pool.
+func (s *StubFederation) JoinPoolAs(node types.NodeID, pool types.PoolID, attestation []byte) error {
+	_ = attestation
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.pools[pool]
@@ -487,8 +574,20 @@ func (s *StubFederation) JoinPool(node types.NodeID, pool types.PoolID, attestat
 	return nil
 }
 
-// LeavePool removes node from its pool and clears any pool endorsement.
-func (s *StubFederation) LeavePool(node types.NodeID) error {
+// LeavePool removes the bound identity from its pool.
+func (s *StubFederation) LeavePool() error {
+	s.mu.Lock()
+	id := s.Identity
+	s.mu.Unlock()
+	if id == "" {
+		return errors.New("stub federation: LeavePool called without bound identity; use LeavePoolAs or SetIdentity first")
+	}
+	return s.LeavePoolAs(id)
+}
+
+// LeavePoolAs is the test-only helper that removes a specific node from its
+// pool and clears any pool endorsement.
+func (s *StubFederation) LeavePoolAs(node types.NodeID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	poolID, exists := s.nodePool[node]
@@ -560,7 +659,7 @@ func (s *StubFederation) GetReputation(node types.NodeID) (types.Reputation, err
 }
 
 // AddDonationCredit grows node's DonatedVerified balance.
-func (s *StubFederation) AddDonationCredit(node types.NodeID, verifiedValue types.Money) error {
+func (s *StubFederation) AddDonationCredit(node types.NodeID, verifiedValue types.Gwei) error {
 	if verifiedValue < 0 {
 		return fmt.Errorf("stub federation: donation credit must be non-negative, got %d", verifiedValue)
 	}
@@ -638,7 +737,7 @@ func (s *StubFederation) EffectiveReputationCap(node types.NodeID) int64 {
 	// verified bound is "max ceiling", not a floor; v0 stub allows ceiling
 	// = +inf when no donation credit exists).
 	if hasRep && rep.DonatedVerified > 0 {
-		donatedAsScore := int64(rep.DonatedVerified / types.USDC)
+		donatedAsScore := int64(rep.DonatedVerified / types.ETH)
 		if donatedAsScore < cap {
 			cap = donatedAsScore
 		}
@@ -677,7 +776,7 @@ func (s *StubFederation) RevokePoolEndorsement(node types.NodeID) error {
 
 // RecordSettlement bumps the pool's volume counter. The stub does not auto-
 // recompute tier; Part 4 owns that logic.
-func (s *StubFederation) RecordSettlement(pool types.PoolID, value types.Money) error {
+func (s *StubFederation) RecordSettlement(pool types.PoolID, value types.Gwei) error {
 	if value < 0 {
 		return fmt.Errorf("stub federation: settlement value must be non-negative, got %d", value)
 	}
@@ -722,102 +821,84 @@ func (s *StubFederation) repForLocked(node types.NodeID) *types.Reputation {
 	return r
 }
 
-// SetPerClientCredit sets the credit policy for a publisher (client).
-// perNodeMax bounds the debt extendable to any single worker; total-
-// Exposure bounds aggregate concurrent debt across all workers. Both
-// in gwei (== Money in v0). Negative values error.
-func (s *StubFederation) SetPerClientCredit(client types.NodeID, perNodeMax types.Gwei, totalExposure types.Gwei) error {
+// SetPerClientCredit records the credit policy for the bound identity (the
+// publisher). Returns an error if no identity is bound (use
+// SetPerClientCreditAs for multi-publisher test fixtures).
+func (s *StubFederation) SetPerClientCredit(perNodeMax types.Gwei, totalExposure types.Gwei) error {
+	s.mu.Lock()
+	id := s.Identity
+	s.mu.Unlock()
+	if id == "" {
+		return errors.New("stub federation: SetPerClientCredit called without bound identity; use SetPerClientCreditAs or SetIdentity first")
+	}
+	return s.SetPerClientCreditAs(id, perNodeMax, totalExposure)
+}
+
+// SetPerClientCreditAs is the test-only helper that records a credit policy
+// against a specific publisher (client) node.
+func (s *StubFederation) SetPerClientCreditAs(client types.NodeID, perNodeMax types.Gwei, totalExposure types.Gwei) error {
 	if perNodeMax < 0 || totalExposure < 0 {
-		return fmt.Errorf("stub federation: credit policy values must be non-negative, got perNodeMax=%d totalExposure=%d", perNodeMax, totalExposure)
+		return fmt.Errorf("stub federation: credit policy must be non-negative (perNodeMax=%d, totalExposure=%d)", perNodeMax, totalExposure)
 	}
 	if perNodeMax > totalExposure {
-		return fmt.Errorf("stub federation: perNodeMax %d > totalExposure %d", perNodeMax, totalExposure)
+		return fmt.Errorf("stub federation: perNodeMax %d exceeds totalExposure %d", perNodeMax, totalExposure)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.creditPolicies[client] = stubCreditPolicy{
-		PerNodeMax:    perNodeMax,
-		TotalExposure: totalExposure,
-	}
+	s.creditPolicy[client] = stubCreditPolicy{PerNodeMax: perNodeMax, TotalExposure: totalExposure}
 	return nil
 }
 
-// ConsumeCredit charges `amount` against (creditor → debtor). Returns
-// (true, nil) if the consumption fits the creditor's policy; (false, nil)
-// if it would exceed perNodeMax or totalExposure (or if no policy is
-// set). Errors on negative amounts only.
+// ConsumeCredit attempts to draw amount from creditor on debtor's behalf.
+// Returns (false, nil) if the request would exceed either cap; (true, nil)
+// on success.
 func (s *StubFederation) ConsumeCredit(creditor, debtor types.NodeID, amount types.Gwei) (bool, error) {
-	if amount < 0 {
-		return false, fmt.Errorf("stub federation: consume amount must be non-negative, got %d", amount)
-	}
-	if amount == 0 {
-		return true, nil
+	if amount <= 0 {
+		return false, fmt.Errorf("stub federation: consume amount must be positive, got %d", amount)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	policy, ok := s.creditPolicies[creditor]
+	pol, ok := s.creditPolicy[creditor]
 	if !ok {
+		// No policy means zero credit available.
 		return false, nil
 	}
-	if debt, exists := s.debts[creditor]; exists {
-		if debt[debtor]+amount > policy.PerNodeMax {
-			return false, nil
-		}
-	} else if amount > policy.PerNodeMax {
+	key := stubDebtKey{Creditor: creditor, Debtor: debtor}
+	if s.debt[key]+amount > pol.PerNodeMax {
 		return false, nil
 	}
-	if s.outstandingExposure[creditor]+amount > policy.TotalExposure {
+	if s.outstandingExposure[creditor]+amount > pol.TotalExposure {
 		return false, nil
 	}
-	debtMap, exists := s.debts[creditor]
-	if !exists {
-		debtMap = make(map[types.NodeID]types.Gwei)
-		s.debts[creditor] = debtMap
-	}
-	debtMap[debtor] += amount
+	s.debt[key] += amount
 	s.outstandingExposure[creditor] += amount
 	return true, nil
 }
 
-// RepayCredit unwinds outstanding debt for (creditor → debtor). If amount
-// exceeds the recorded debt, it is clamped to the recorded amount (the
-// extra is silently ignored, mirroring the v1.0 contract's idempotent
-// repay behavior). Errors on negative amount only.
+// RepayCredit reduces the outstanding debt for (creditor, debtor) by amount.
+// Repaying more than the outstanding balance is an error.
 func (s *StubFederation) RepayCredit(creditor, debtor types.NodeID, amount types.Gwei) error {
-	if amount < 0 {
-		return fmt.Errorf("stub federation: repay amount must be non-negative, got %d", amount)
-	}
-	if amount == 0 {
-		return nil
+	if amount <= 0 {
+		return fmt.Errorf("stub federation: repay amount must be positive, got %d", amount)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	debtMap, exists := s.debts[creditor]
-	if !exists {
-		return nil
-	}
-	cur := debtMap[debtor]
+	key := stubDebtKey{Creditor: creditor, Debtor: debtor}
+	cur := s.debt[key]
 	if amount > cur {
-		amount = cur
+		return fmt.Errorf("stub federation: repay %d exceeds outstanding debt %d for (%s -> %s)", amount, cur, creditor, debtor)
 	}
-	debtMap[debtor] = cur - amount
+	s.debt[key] = cur - amount
+	if s.debt[key] == 0 {
+		delete(s.debt, key)
+	}
 	s.outstandingExposure[creditor] -= amount
-	if debtMap[debtor] == 0 {
-		delete(debtMap, debtor)
-	}
-	if len(debtMap) == 0 {
-		delete(s.debts, creditor)
-	}
 	return nil
 }
 
-// OutstandingDebt returns the current recorded debt for the (creditor,
-// debtor) pair. Returns 0 if no debt is recorded.
+// OutstandingDebt returns the current debtor-owes-creditor balance, or 0.
 func (s *StubFederation) OutstandingDebt(creditor, debtor types.NodeID) (types.Gwei, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if debtMap, ok := s.debts[creditor]; ok {
-		return debtMap[debtor], nil
-	}
-	return 0, nil
+	return s.debt[stubDebtKey{Creditor: creditor, Debtor: debtor}], nil
 }

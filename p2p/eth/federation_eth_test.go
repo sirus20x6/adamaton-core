@@ -166,10 +166,10 @@ func TestWriteMethodsWithoutSignerReturnErrNoSigner(t *testing.T) {
 
 	f := NewFederation(c, nil)
 
-	if err := f.JoinPool("node", "pool", nil); !errors.Is(err, ErrNoSigner) {
+	if err := f.JoinPool("pool", nil); !errors.Is(err, ErrNoSigner) {
 		t.Fatalf("JoinPool: got %v; want ErrNoSigner", err)
 	}
-	if err := f.LeavePool("node"); !errors.Is(err, ErrNoSigner) {
+	if err := f.LeavePool(); !errors.Is(err, ErrNoSigner) {
 		t.Fatalf("LeavePool: got %v; want ErrNoSigner", err)
 	}
 	if _, err := f.RegisterPool("op", iface.PoolParams{}); !errors.Is(err, ErrNoSigner) {
@@ -181,7 +181,7 @@ func TestWriteMethodsWithoutSignerReturnErrNoSigner(t *testing.T) {
 	if err := f.OnAuditOutcome(types.AuditOutcome{}); !errors.Is(err, ErrNoSigner) {
 		t.Fatalf("OnAuditOutcome: got %v; want ErrNoSigner", err)
 	}
-	if err := f.SetPerClientCredit("client", 1, 1); !errors.Is(err, ErrNoSigner) {
+	if err := f.SetPerClientCredit(1, 1); !errors.Is(err, ErrNoSigner) {
 		t.Fatalf("SetPerClientCredit: got %v; want ErrNoSigner", err)
 	}
 	if _, err := f.ConsumeCredit("c", "d", 1); !errors.Is(err, ErrNoSigner) {
@@ -192,36 +192,10 @@ func TestWriteMethodsWithoutSignerReturnErrNoSigner(t *testing.T) {
 	}
 }
 
-// SetPerClientCredit must reject a `client` arg that doesn't match the
-// signer's address with ErrClientMismatch (not ErrNoSigner — the signer is
-// present, just disagrees).
-func TestSetPerClientCreditRejectsMismatchedClient(t *testing.T) {
-	srv := fakeRPC(t, "0x7a69")
-	defer srv.Close()
-	c, err := NewClient(context.Background(), srv.URL, big.NewInt(31337), ContractAddresses{})
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-	defer c.Close()
-
-	// Use a known Anvil dev key (account #0). Public; never used in prod.
-	key := "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
-	s, err := NewSigner(key, big.NewInt(31337))
-	if err != nil {
-		t.Fatalf("NewSigner: %v", err)
-	}
-	f := NewFederation(c, s)
-
-	// Use a different address as the iface `client`.
-	other := "0x000000000000000000000000000000000000dEaD"
-	err = f.SetPerClientCredit(types.NodeID(other), 1, 1)
-	if !errors.Is(err, ErrClientMismatch) {
-		t.Fatalf("got %v; want ErrClientMismatch", err)
-	}
-	if errors.Is(err, ErrNoSigner) {
-		t.Fatal("should not wrap ErrNoSigner when a signer is configured")
-	}
-}
+// The old TestSetPerClientCreditRejectsMismatchedClient covered a hazard
+// the v1.0 iface tightening designed away: the iface no longer takes a
+// client arg, so there's no `client != signer` mismatch to detect.
+// ErrClientMismatch was removed along with the redundant argument.
 
 // The v1.0 stub methods (SetPoolEndorsement, RevokePoolEndorsement,
 // RecordSettlement) must not require a client. They emit a telemetry event

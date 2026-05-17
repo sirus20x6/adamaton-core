@@ -26,9 +26,12 @@
 //     so callers can observe and v1.1 can fill them in.
 //   - GetPool returns a minimal Pool (ID + Tax); the contract doesn't store
 //     Members / Volume / TotalStake / Tier in v1.0.
-//   - LeavePool's contract entry takes no node arg — msg.sender leaves. The
-//     iface `node` parameter is informational; the signer must be that node.
-//   - SetPerClientCredit's `client` arg likewise must match the signer.
+//
+// v1.0 iface tightening: JoinPool / LeavePool / SetPerClientCredit no longer
+// take a node/client arg. The contracts read msg.sender; the engine's bound
+// signer IS the subject. Passing a separate identity argument used to invite
+// silent mismatch bugs (the old ErrClientMismatch was a band-aid for the
+// design flaw the iface change now removes).
 package eth
 
 import (
@@ -280,13 +283,11 @@ func (f *FederationEngine) RegisterPool(operator types.NodeID, params iface.Pool
 }
 
 // JoinPool calls Federation.joinPool(poolId). The `attestation` argument is
-// unused in v1.0; callers can supply nil. Note that joinPool uses msg.sender
-// as the joining node — the configured signer must be the same address as
-// `node`. We don't enforce that here (the contract will revert if mismatched)
-// to keep the call symmetric with the in-memory engine that does honor `node`.
-func (f *FederationEngine) JoinPool(node types.NodeID, pool types.PoolID, attestation []byte) error {
+// unused in v1.0; callers can supply nil. The on-chain entry uses msg.sender
+// as the joining node, so the engine's bound signer is the subject — no
+// explicit node argument.
+func (f *FederationEngine) JoinPool(pool types.PoolID, attestation []byte) error {
 	_ = attestation
-	_ = node // informational; contract reads msg.sender
 	if f.s == nil {
 		return ErrNoSigner
 	}
@@ -309,11 +310,9 @@ func (f *FederationEngine) JoinPool(node types.NodeID, pool types.PoolID, attest
 	return nil
 }
 
-// LeavePool calls Federation.leavePool(). The contract reads msg.sender; the
-// `node` arg is informational and must equal the signer's address for the
-// call to have its intended effect (the contract will revert otherwise).
-func (f *FederationEngine) LeavePool(node types.NodeID) error {
-	_ = node // informational; contract reads msg.sender
+// LeavePool calls Federation.leavePool(). The contract reads msg.sender —
+// the engine's bound signer — as the leaving node.
+func (f *FederationEngine) LeavePool() error {
 	if f.s == nil {
 		return ErrNoSigner
 	}
@@ -573,22 +572,14 @@ func (f *FederationEngine) DrainEvents() []types.TelemetryEvent {
 
 // ----- Credit-line methods (v1.0) --------------------------------------------
 
-// ErrClientMismatch is returned when iface.SetPerClientCredit is called with
-// a `client` arg that doesn't equal the configured signer's address. The
-// underlying contract reads msg.sender, so the engine can only honor calls
-// where the signer IS the client.
-var ErrClientMismatch = errors.New("eth: SetPerClientCredit client arg must match signer address")
-
 // SetPerClientCredit calls Federation.setPerClientCredit(perNodeMaxWei,
-// totalExposureWei). The contract uses msg.sender as the client; we reject
-// the call if `client` doesn't match the signer.
-func (f *FederationEngine) SetPerClientCredit(client types.NodeID, perNodeMax types.Gwei, totalExposure types.Gwei) error {
+// totalExposureWei). The contract uses msg.sender as the client — the
+// engine's bound signer IS the client; no explicit arg. (The previous
+// ErrClientMismatch sentinel was removed by the v1.0 iface tightening,
+// which deleted the redundant arg that made the mismatch possible.)
+func (f *FederationEngine) SetPerClientCredit(perNodeMax types.Gwei, totalExposure types.Gwei) error {
 	if f.s == nil {
 		return ErrNoSigner
-	}
-	if nodeIDToAddr(client) != f.s.Address() {
-		return fmt.Errorf("%w: client=%s signer=%s",
-			ErrClientMismatch, nodeIDToAddr(client).Hex(), f.s.Address().Hex())
 	}
 	fed, err := f.federation()
 	if err != nil {

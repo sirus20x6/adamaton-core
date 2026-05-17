@@ -105,10 +105,10 @@ func (e *LedgerEngine) ledger() (*abigen.Ledger, error) {
 // --- iface.LedgerEngine: stake management ---------------------------------
 
 // DepositStake deposits `amount` gwei (converted to wei via opts.Value) of
-// the caller's stake. The contract attributes the deposit to msg.sender; the
-// `node` argument is informational here — for v1.0 only the signer can
-// deposit for itself. We do not pass the node argument on-chain.
-func (e *LedgerEngine) DepositStake(_ types.NodeID, amount types.Gwei) error {
+// the caller's stake. The contract attributes the deposit to msg.sender —
+// the signer the engine is constructed with — so there is no explicit node
+// argument at this surface.
+func (e *LedgerEngine) DepositStake(amount types.Gwei) error {
 	led, err := e.ledger()
 	if err != nil {
 		return err
@@ -132,9 +132,9 @@ func (e *LedgerEngine) DepositStake(_ types.NodeID, amount types.Gwei) error {
 }
 
 // WithdrawStake withdraws `amount` gwei from the caller's available stake.
-// The contract identifies the caller by msg.sender; the node argument is not
-// passed on-chain.
-func (e *LedgerEngine) WithdrawStake(_ types.NodeID, amount types.Gwei) error {
+// The contract identifies the caller by msg.sender (the engine's bound
+// signer); no explicit node argument.
+func (e *LedgerEngine) WithdrawStake(amount types.Gwei) error {
 	led, err := e.ledger()
 	if err != nil {
 		return err
@@ -340,19 +340,19 @@ func (e *LedgerEngine) SettleJob(jobID types.JobID, worker types.NodeID, value t
 // range. The contract stores it as basis points; we convert on read. No
 // cache here — a cache layer is planned (B5) and will wrap this engine.
 //
-// The iface returns float64 with no error channel; on RPC failure we
-// degrade to 0. Callers needing error-aware reads can use the underlying
-// Ledger binding directly.
-func (e *LedgerEngine) NetworkTaxRate() float64 {
+// v1.0 tightening: the iface now returns an error so chain-RPC failures
+// surface to the caller. An orchestrator that silently received 0.0 here
+// would settle jobs under-taxed against the publisher's expectation.
+func (e *LedgerEngine) NetworkTaxRate() (float64, error) {
 	led, err := e.ledger()
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	bps, err := led.NetworkTaxBps(e.callOpts())
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("%w: networkTaxBps: %v", ErrRPC, err)
 	}
-	return BpsToFloat(bps)
+	return BpsToFloat(bps), nil
 }
 
 // UpdateNetworkTaxRate updates the network tax rate to newRate (0..1).
@@ -385,22 +385,25 @@ func (e *LedgerEngine) UpdateNetworkTaxRate(newRate float64) error {
 // InsuranceReserve returns the current insurance reserve in gwei. The chain
 // holds wei; we floor-convert on read (the reserve is always an integer
 // number of gwei in practice, but a defensive floor prevents spurious
-// ErrPrecisionLoss on the read path). The iface signature does not allow an
-// error return; on RPC failure we degrade to 0.
-func (e *LedgerEngine) InsuranceReserve() types.Gwei {
+// ErrPrecisionLoss on the read path).
+//
+// v1.0 tightening: the iface now returns an error so chain-RPC failures
+// surface to the caller. An orchestrator that silently received 0 here
+// would interpret it as "reserve drained" and could trigger a tax-bump.
+func (e *LedgerEngine) InsuranceReserve() (types.Gwei, error) {
 	led, err := e.ledger()
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	wei, err := led.InsuranceReserveWei(e.callOpts())
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("%w: insuranceReserveWei: %v", ErrRPC, err)
 	}
 	g, err := WeiToGwFloor(wei)
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("insuranceReserve: %w", err)
 	}
-	return g
+	return g, nil
 }
 
 // PayoutFromReserve pays `amount` gwei from the insurance reserve to `to`,

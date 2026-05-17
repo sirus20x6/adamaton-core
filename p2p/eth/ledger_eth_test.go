@@ -137,10 +137,10 @@ func TestWriteMethodsReturnErrNoSignerWithoutSigner(t *testing.T) {
 	node := types.NodeID("0x0000000000000000000000000000000000000001")
 	job := types.JobID("test-job-1")
 
-	if err := e.DepositStake(node, 1); !errors.Is(err, ErrNoSigner) {
+	if err := e.DepositStake(1); !errors.Is(err, ErrNoSigner) {
 		t.Errorf("DepositStake without signer: got %v; want ErrNoSigner", err)
 	}
-	if err := e.WithdrawStake(node, 1); !errors.Is(err, ErrNoSigner) {
+	if err := e.WithdrawStake(1); !errors.Is(err, ErrNoSigner) {
 		t.Errorf("WithdrawStake without signer: got %v; want ErrNoSigner", err)
 	}
 	if err := e.LockForJob(node, job, 1); !errors.Is(err, ErrNoSigner) {
@@ -196,26 +196,35 @@ func TestGetStakeRPCFailureWrapsErrRPC(t *testing.T) {
 	}
 }
 
-// TestNetworkTaxRateRPCFailureDegradesToZero verifies the documented
-// error-swallowing behavior: the iface has no error return, so we degrade.
-func TestNetworkTaxRateRPCFailureDegradesToZero(t *testing.T) {
+// TestNetworkTaxRateRPCFailureWrapsErrRPC verifies that v1.0 iface
+// tightening propagates chain-RPC failures (rather than silently degrading
+// to 0, which would under-tax orchestrator settlements).
+func TestNetworkTaxRateRPCFailureWrapsErrRPC(t *testing.T) {
 	c := deadRPC(t)
 	defer c.Close()
 	e := NewLedger(c, nil)
 
-	if got := e.NetworkTaxRate(); got != 0 {
-		t.Fatalf("NetworkTaxRate against dead RPC: got %v; want 0 (degraded)", got)
+	got, err := e.NetworkTaxRate()
+	if err == nil {
+		t.Fatalf("expected error from NetworkTaxRate against dead RPC; got %v", got)
+	}
+	if !errors.Is(err, ErrRPC) {
+		t.Fatalf("NetworkTaxRate against dead RPC: got %v; want wrapped ErrRPC", err)
 	}
 }
 
-// TestInsuranceReserveRPCFailureDegradesToZero parallels the NetworkTaxRate
-// test for the other no-error read.
-func TestInsuranceReserveRPCFailureDegradesToZero(t *testing.T) {
+// TestInsuranceReserveRPCFailureWrapsErrRPC parallels NetworkTaxRate for
+// the other widened read.
+func TestInsuranceReserveRPCFailureWrapsErrRPC(t *testing.T) {
 	c := deadRPC(t)
 	defer c.Close()
 	e := NewLedger(c, nil)
 
-	if got := e.InsuranceReserve(); got != 0 {
-		t.Fatalf("InsuranceReserve against dead RPC: got %v; want 0 (degraded)", got)
+	got, err := e.InsuranceReserve()
+	if err == nil {
+		t.Fatalf("expected error from InsuranceReserve against dead RPC; got %v", got)
+	}
+	if !errors.Is(err, ErrRPC) {
+		t.Fatalf("InsuranceReserve against dead RPC: got %v; want wrapped ErrRPC", err)
 	}
 }
