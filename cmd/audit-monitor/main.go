@@ -98,6 +98,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		registryAddr       string
 		httpAddr           string
 		healthPollInterval time.Duration
+		fromBlock          uint64
 	)
 	fs.StringVar(&configPath, "config", "", "path to YAML config file (optional; flags override file values)")
 	fs.StringVar(&rpc, "rpc", "", "RPC URL (required unless set in --config)")
@@ -108,6 +109,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&registryAddr, "registry-address", "", "0x-prefixed Registry contract address (informational)")
 	fs.StringVar(&httpAddr, "http-addr", defaultHTTPAddr, "HTTP listen address for /health, /outcomes, /metrics")
 	fs.DurationVar(&healthPollInterval, "health-poll-interval", defaultHealthPollInterval, "interval between Monitor.HealthCheck calls")
+	fs.Uint64Var(&fromBlock, "from-block", 0, "if >0, replay Audit events from this block via FilterLogs before subscribing (use after daemon restart to bootstrap recent state)")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -141,6 +143,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer client.Close()
 
 	monitor := auditmonitor.New(client)
+	if fromBlock > 0 {
+		logger.Printf("backfill: replaying Audit events from block %d", fromBlock)
+		if err := monitor.BackfillFrom(ctx, fromBlock); err != nil {
+			logger.Printf("monitor backfill: %v", err)
+			return exitRuntime
+		}
+	}
 	if err := monitor.Start(ctx); err != nil {
 		logger.Printf("monitor start: %v", err)
 		return exitRuntime

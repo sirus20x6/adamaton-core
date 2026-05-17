@@ -1,0 +1,59 @@
+---
+# Prometheus alerting rules for the Adamaton audit-monitor daemon
+# (p2p/eth/auditmonitor). Each alert maps 1:1 to a `## Alarm:` heading
+# in docs/RUNBOOK-AUDIT.md; the runbook_url annotation points at the
+# anchor that GitHub-style markdown renders for that heading so the
+# on-call engineer lands directly on the recovery steps.
+#
+# Metric names referenced below are registered in
+# p2p/eth/auditmonitor/monitor.go:
+#   - adamaton_audit_outcomes_total{pass}            (CounterVec)
+#   - adamaton_audit_challenges_total                (Counter)
+#   - adamaton_audit_finalized_challenged_total      (Counter)
+#   - adamaton_audit_outcomes_pending                (Gauge)
+#   - adamaton_audit_seconds_since_last_outcome      (GaugeFunc)
+groups:
+  - name: adamaton_audit_v1_0
+    rules:
+      - alert: AuditEngineStuck
+        expr: adamaton_audit_seconds_since_last_outcome > 1800
+        for: 5m
+        labels:
+          severity: warning
+          subsystem: audit
+        annotations:
+          summary: "Audit engine appears stuck — no on-chain outcome in 30 min"
+          runbook_url: "{{ $externalURL }}/path-to-runbook#alarm-adamaton_audit_seconds_since_last_outcome--1800"
+          description: "{{ $value | humanizeDuration }} since last OutcomePosted on chain. Check: (1) RPC reachable from monitor host, (2) verifier key loaded, (3) signer address has gas."
+
+      - alert: AuditChallengeStorm
+        expr: rate(adamaton_audit_challenges_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+          subsystem: audit
+        annotations:
+          summary: "OutcomeChallenged events firing on the Audit contract"
+          runbook_url: "{{ $externalURL }}/path-to-runbook#alarm-rateadamaton_audit_challenges_total5m--0"
+          description: "Challenge rate over the last 5m is {{ $value }} events/sec. Any non-zero rate is a real signal: either the off-chain engine produced a wrong outcome and someone with the receipt is calling it out, an honest worker disagrees with a fail outcome before the 24h dispute window closes, or an external actor is probing the free (other than gas) challenge path. v1.0 has no automated arbitration; follow the runbook to pull challenged jobIds from /outcomes, compare on-chain vs off-chain values, and escalate to the on-call engineer."
+
+      - alert: AuditMonitorDegraded
+        expr: up{job="audit-monitor"} == 0 or absent(adamaton_audit_outcomes_total)
+        for: 5m
+        labels:
+          severity: critical
+          subsystem: audit
+        annotations:
+          summary: "audit-monitor daemon is down or not exporting metrics"
+          runbook_url: "{{ $externalURL }}/path-to-runbook#alarm-health-returning-non-200"
+          description: "Either the daemon is unreachable (up == 0: process crashed, host down, scrape target wrong) or the scrape succeeded but no audit metrics are registered (absent(adamaton_audit_outcomes_total): daemon started without binding the Monitor registry, or the /metrics handler is misconfigured). The daemon's /health endpoint can't be observed directly by Prometheus; it returns non-200 whenever the most recent RPC poll failed, so a real RPC outage will surface here through the daemon's own crash/restart loop or through the missing-metrics branch. Follow the runbook: confirm RPC liveness with `cast chain-id`, fall back to the secondary RPC if the primary is down, and restart the daemon to rebuild the per-URL eth-client cache."
+
+      - alert: AuditOutcomeFinalizedChallengedSeen
+        expr: increase(adamaton_audit_finalized_challenged_total[1h]) > 0
+        labels:
+          severity: info
+          subsystem: audit
+        annotations:
+          summary: "OutcomeFinalizedChallenged observed — v1.0 should never see this"
+          runbook_url: "{{ $externalURL }}/path-to-runbook#alarm-adamaton_audit_seconds_since_last_outcome--1800"
+          description: "adamaton_audit_finalized_challenged_total incremented in the last hour. Per the v1.0 caveat in the runbook, Audit.finalize() always reverts in v1.0 because Ledger.settleJob has no lockForJob entry, so this counter must remain at zero. A non-zero increment means either v1.1 finalize logic landed unannounced or there is a contract bug that bypassed the revert. Investigate which jobId fired by querying /outcomes for entries with finalized_challenged=true and escalate."
