@@ -218,8 +218,8 @@ func (s *EventSubscriber) subscribeStakeWithdrawn(ctx context.Context, l *abigen
 
 func (s *EventSubscriber) subscribeStakeLocked(ctx context.Context, l *abigen.Ledger, opts *bind.WatchOpts) error {
 	sink := make(chan *abigen.LedgerStakeLocked, 8)
-	// indexed filters: node, jobId. Pass nil for both to receive everything.
-	sub, err := l.WatchStakeLocked(opts, sink, nil, nil)
+	// indexed filters: jobId, worker, publisher. Pass nil to receive everything.
+	sub, err := l.WatchStakeLocked(opts, sink, nil, nil, nil)
 	if err != nil {
 		return fmt.Errorf("events: WatchStakeLocked: %w", err)
 	}
@@ -238,7 +238,9 @@ func (s *EventSubscriber) subscribeStakeLocked(ctx context.Context, l *abigen.Le
 				if ev == nil {
 					continue
 				}
-				s.cache.Invalidate("ledger:stake:" + ev.Node.Hex())
+				// Both legs of the trade have their balance affected by the lock.
+				s.cache.Invalidate("ledger:stake:" + ev.Worker.Hex())
+				s.cache.Invalidate("ledger:stake:" + ev.Publisher.Hex())
 				s.cache.Invalidate("ledger:joblock:" + hexBytes(ev.JobId[:]))
 			}
 		}

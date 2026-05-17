@@ -13,19 +13,25 @@ import (
 // ---------- Inline stubs (no testharness dependency) ----------
 
 // settleCall records arguments passed to LedgerEngine.SettleJob so tests can
-// assert exact rates / values without inspecting the orchestrator internals.
+// assert exact rates without inspecting the orchestrator internals.
 type settleCall struct {
-	jobID          types.JobID
-	worker         types.NodeID
-	value          types.Gwei
-	networkTaxRate float64
-	poolTaxRate    float64
+	jobID       types.JobID
+	poolTaxRate float64
 }
 
 // releaseCall records arguments passed to LedgerEngine.ReleaseFromJob.
 type releaseCall struct {
 	jobID         types.JobID
 	slashFraction float64
+}
+
+// lockCall records arguments passed to LedgerEngine.LockForJob.
+type lockCall struct {
+	worker    types.NodeID
+	publisher types.NodeID
+	jobID     types.JobID
+	stake     types.Gwei
+	gross     types.Gwei
 }
 
 // fakeLedger is a minimal in-memory iface.LedgerEngine. Behavior is
@@ -48,15 +54,13 @@ type fakeLedger struct {
 	// What SettleJob returns for `paid`.
 	settlePaid types.Gwei
 
+	// locks tracks the escrowed stake (worker's leg) per job. The
+	// publisher's gross leg is tracked separately on the lockCall.
 	locks     map[types.JobID]types.Gwei
 	reserve   types.Gwei
 	settles   []settleCall
 	releases  []releaseCall
-	lockCalls []struct {
-		node   types.NodeID
-		jobID  types.JobID
-		amount types.Gwei
-	}
+	lockCalls []lockCall
 }
 
 func newFakeLedger() *fakeLedger {
@@ -78,18 +82,20 @@ func (f *fakeLedger) GetStake(types.NodeID) (types.Stake, error) {
 	return types.Stake{}, nil
 }
 
-func (f *fakeLedger) LockForJob(node types.NodeID, jobID types.JobID, amount types.Gwei) error {
+func (f *fakeLedger) LockForJob(worker, publisher types.NodeID, jobID types.JobID, stake, gross types.Gwei) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.lockCalls = append(f.lockCalls, struct {
-		node   types.NodeID
-		jobID  types.JobID
-		amount types.Gwei
-	}{node, jobID, amount})
+	f.lockCalls = append(f.lockCalls, lockCall{
+		worker:    worker,
+		publisher: publisher,
+		jobID:     jobID,
+		stake:     stake,
+		gross:     gross,
+	})
 	if f.lockErr != nil {
 		return f.lockErr
 	}
-	f.locks[jobID] = amount
+	f.locks[jobID] = stake
 	return nil
 }
 
@@ -111,16 +117,12 @@ func (f *fakeLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (s
 	return slashed, returned, nil
 }
 
-func (f *fakeLedger) SettleJob(jobID types.JobID, worker types.NodeID, value types.Gwei,
-	networkTaxRate, poolTaxRate float64) (paid types.Gwei, err error) {
+func (f *fakeLedger) SettleJob(jobID types.JobID, poolTaxRate float64) (paid types.Gwei, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.settles = append(f.settles, settleCall{
-		jobID:          jobID,
-		worker:         worker,
-		value:          value,
-		networkTaxRate: networkTaxRate,
-		poolTaxRate:    poolTaxRate,
+		jobID:       jobID,
+		poolTaxRate: poolTaxRate,
 	})
 	if f.settleErr != nil {
 		return 0, f.settleErr
@@ -506,24 +508,28 @@ func TestSubmit_HappyPath(t *testing.T) {
 		t.Fatalf("expected exactly 1 SettleJob call, got %d", len(l.settles))
 	}
 	sc := l.settles[0]
-	if sc.value != job.Value {
-		t.Errorf("SettleJob value: want %d got %d", job.Value, sc.value)
-	}
-	if sc.networkTaxRate != l.netTax {
-		t.Errorf("SettleJob networkTaxRate: want %v got %v", l.netTax, sc.networkTaxRate)
+	if sc.jobID != job.ID {
+		t.Errorf("SettleJob jobID: want %q got %q", job.ID, sc.jobID)
 	}
 	if sc.poolTaxRate != 0.0 {
 		t.Errorf("SettleJob poolTaxRate: want 0 (solo worker) got %v", sc.poolTaxRate)
 	}
-	if sc.worker != job.Worker {
-		t.Errorf("SettleJob worker: want %q got %q", job.Worker, sc.worker)
-	}
-	// Lock amount: 10 USDC * 10 multiplier = 100 USDC
+	// LockForJob escrows both legs: worker's stake = value * mult, publisher's gross = value.
 	if len(l.lockCalls) != 1 {
 		t.Fatalf("expected 1 LockForJob call, got %d", len(l.lockCalls))
 	}
-	if got, want := l.lockCalls[0].amount, types.Gwei(10*10*types.ETH); got != want {
-		t.Errorf("LockForJob amount: want %d got %d", want, got)
+	lc := l.lockCalls[0]
+	if lc.worker != job.Worker {
+		t.Errorf("LockForJob worker: want %q got %q", job.Worker, lc.worker)
+	}
+	if lc.publisher != job.Publisher {
+		t.Errorf("LockForJob publisher: want %q got %q", job.Publisher, lc.publisher)
+	}
+	if want := types.Gwei(10 * 10 * types.ETH); lc.stake != want {
+		t.Errorf("LockForJob stake: want %d got %d", want, lc.stake)
+	}
+	if lc.gross != job.Value {
+		t.Errorf("LockForJob gross: want %d got %d", job.Value, lc.gross)
 	}
 	if f.onAuditCalled != 1 {
 		t.Errorf("expected OnAuditOutcome called once, got %d", f.onAuditCalled)

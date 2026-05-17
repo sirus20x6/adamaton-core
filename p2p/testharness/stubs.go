@@ -24,10 +24,14 @@ import (
 // StubLedger
 // ----------------------------------------------------------------------------
 
-// stubLockedAmount tracks one locked stake commitment per (job, node) pair.
+// stubLockedAmount mirrors Ledger.sol's LockRec: both legs of the trade for
+// a job (worker's stake + publisher's gross) are escrowed at LockForJob time
+// and consumed together by SettleJob or ReleaseFromJob.
 type stubLockedAmount struct {
-	Node   types.NodeID
-	Amount types.Gwei
+	Worker    types.NodeID
+	Publisher types.NodeID
+	Stake     types.Gwei
+	Gross     types.Gwei
 }
 
 // StubLedger is an in-memory iface.LedgerEngine implementation suitable for
@@ -127,7 +131,9 @@ func (s *StubLedger) WithdrawStakeAs(node types.NodeID, amount types.Gwei) error
 }
 
 // GetStake returns a snapshot Stake for node. The Locked map contains only
-// this node's locked-per-job entries.
+// this node's locked-per-job entries — entries where node is the worker
+// expose the locked stake; entries where node is the publisher expose the
+// locked gross. Callers that need to distinguish must inspect job context.
 func (s *StubLedger) GetStake(node types.NodeID) (types.Stake, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -137,37 +143,55 @@ func (s *StubLedger) GetStake(node types.NodeID) (types.Stake, error) {
 		Locked:    make(map[types.JobID]types.Gwei),
 	}
 	for jobID, la := range s.locked {
-		if la.Node == node {
-			out.Locked[jobID] = la.Amount
+		if la.Worker == node {
+			out.Locked[jobID] = la.Stake
+		} else if la.Publisher == node {
+			out.Locked[jobID] = la.Gross
 		}
 	}
 	return out, nil
 }
 
-// LockForJob transfers amount from available -> locked-per-job. Errors if
-// the job is already locked or available is insufficient.
-func (s *StubLedger) LockForJob(node types.NodeID, jobID types.JobID, amount types.Gwei) error {
-	if amount <= 0 {
-		return fmt.Errorf("stub ledger: lock amount must be positive, got %d", amount)
+// LockForJob escrows both legs of the trade for jobID: stake from worker's
+// available balance, gross from publisher's available balance. Mirrors
+// Ledger.sol's lockForJob: both transfers happen atomically; a failure on
+// either side rolls back the lock entirely. Errors if the job is already
+// locked or either party has insufficient available stake.
+func (s *StubLedger) LockForJob(worker, publisher types.NodeID, jobID types.JobID, stake, gross types.Gwei) error {
+	if stake < 0 || gross < 0 {
+		return fmt.Errorf("stub ledger: lock amounts must be non-negative, got stake=%d gross=%d", stake, gross)
+	}
+	if stake == 0 && gross == 0 {
+		return fmt.Errorf("stub ledger: lock requires at least one of stake/gross to be positive")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, exists := s.locked[jobID]; exists {
 		return fmt.Errorf("stub ledger: job %s already locked", jobID)
 	}
-	if s.available[node] < amount {
-		return fmt.Errorf("stub ledger: insufficient available %d < %d for node %s lock on %s",
-			s.available[node], amount, node, jobID)
+	if stake > 0 && s.available[worker] < stake {
+		return fmt.Errorf("stub ledger: insufficient available %d < %d for worker %s lock on %s",
+			s.available[worker], stake, worker, jobID)
 	}
-	s.available[node] -= amount
-	s.locked[jobID] = stubLockedAmount{Node: node, Amount: amount}
+	if gross > 0 && s.available[publisher] < gross {
+		return fmt.Errorf("stub ledger: insufficient available %d < %d for publisher %s lock on %s",
+			s.available[publisher], gross, publisher, jobID)
+	}
+	s.available[worker] -= stake
+	s.available[publisher] -= gross
+	s.locked[jobID] = stubLockedAmount{
+		Worker:    worker,
+		Publisher: publisher,
+		Stake:     stake,
+		Gross:     gross,
+	}
 	return nil
 }
 
-// ReleaseFromJob releases the locked stake. slashFraction in [0,1] determines
-// how much goes to the insurance reserve vs. back to the worker's available.
-// The split is computed so the two parts sum exactly to the original lock
-// (no dust drift from rounding).
+// ReleaseFromJob is the slash-path lock consumer: slashFraction (0..1) of the
+// worker's stake is diverted to the insurance reserve, the rest is returned
+// to the worker. The publisher's gross is refunded in full — no work was paid
+// for. Returns (slashedStake, returnedStake). Sums are exact (no rounding dust).
 func (s *StubLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (types.Gwei, types.Gwei, error) {
 	if slashFraction < 0 || slashFraction > 1 {
 		return 0, 0, fmt.Errorf("stub ledger: slashFraction %f out of [0,1]", slashFraction)
@@ -178,43 +202,56 @@ func (s *StubLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (t
 	if !exists {
 		return 0, 0, fmt.Errorf("stub ledger: no lock for job %s", jobID)
 	}
-	slashed := types.Gwei(math.Round(float64(la.Amount) * slashFraction))
-	if slashed > la.Amount {
-		slashed = la.Amount
+	slashed := types.Gwei(math.Round(float64(la.Stake) * slashFraction))
+	if slashed > la.Stake {
+		slashed = la.Stake
 	}
-	returned := la.Amount - slashed
+	returned := la.Stake - slashed
 	s.insuranceReserve += slashed
-	s.available[la.Node] += returned
+	s.available[la.Worker] += returned
+	// Publisher gets full refund — no work paid for.
+	s.available[la.Publisher] += la.Gross
 	delete(s.locked, jobID)
 	return slashed, returned, nil
 }
 
-// SettleJob splits value across network tax, pool tax, and worker pay.
-// Tax shares flow into the insurance reserve. Returns the worker's payout.
-func (s *StubLedger) SettleJob(jobID types.JobID, worker types.NodeID, value types.Gwei,
-	networkTaxRate, poolTaxRate float64) (types.Gwei, error) {
-	if value <= 0 {
-		return 0, fmt.Errorf("stub ledger: settle value must be positive, got %d", value)
-	}
-	if networkTaxRate < 0 || networkTaxRate > 0.5 {
-		return 0, fmt.Errorf("stub ledger: networkTaxRate %f out of [0,0.5]", networkTaxRate)
-	}
+// SettleJob is the clean-path lock consumer. The lock record holds the
+// worker, publisher, stake, and gross; only poolTaxRate is needed at this
+// layer. Worker's stake is released back to available; gross splits between
+// network tax (into reserve), pool tax (into reserve in the v0 stub), and
+// the worker's net payout. networkTaxRate is read from the stub itself —
+// the iface's parameter is informational and the stub mirrors the contract
+// in that the chain-side value is authoritative.
+func (s *StubLedger) SettleJob(jobID types.JobID, poolTaxRate float64) (types.Gwei, error) {
 	if poolTaxRate < 0 || poolTaxRate > 0.5 {
 		return 0, fmt.Errorf("stub ledger: poolTaxRate %f out of [0,0.5]", poolTaxRate)
 	}
-	networkTax := types.Gwei(math.Round(float64(value) * networkTaxRate))
-	poolTax := types.Gwei(math.Round(float64(value) * poolTaxRate))
-	paid := value - networkTax - poolTax
-	if paid <= 0 {
-		return 0, fmt.Errorf("stub ledger: settle paid amount non-positive after tax (value=%d, net=%d, pool=%d)",
-			value, networkTax, poolTax)
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	la, exists := s.locked[jobID]
+	if !exists {
+		return 0, fmt.Errorf("stub ledger: no lock for job %s", jobID)
+	}
+	if la.Gross <= 0 {
+		return 0, fmt.Errorf("stub ledger: settle requires gross > 0 (job=%s)", jobID)
+	}
+	if s.networkTaxRate < 0 || s.networkTaxRate > 0.5 {
+		return 0, fmt.Errorf("stub ledger: stored networkTaxRate %f out of [0,0.5]", s.networkTaxRate)
+	}
+	networkTax := types.Gwei(math.Round(float64(la.Gross) * s.networkTaxRate))
+	poolTax := types.Gwei(math.Round(float64(la.Gross) * poolTaxRate))
+	paid := la.Gross - networkTax - poolTax
+	if paid <= 0 {
+		return 0, fmt.Errorf("stub ledger: settle paid amount non-positive after tax (gross=%d, net=%d, pool=%d)",
+			la.Gross, networkTax, poolTax)
+	}
+	// Release worker's stake back to available, no slash.
+	s.available[la.Worker] += la.Stake
 	// Network tax goes to insurance reserve. Pool tax goes to the same
 	// reserve in the v0 stub (real ledger routes to pool operators).
 	s.insuranceReserve += networkTax + poolTax
-	s.available[worker] += paid
+	s.available[la.Worker] += paid
+	delete(s.locked, jobID)
 	return paid, nil
 }
 

@@ -220,14 +220,24 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 		})
 	}
 
-	// Step 4: Lock stake.
+	// Step 4: Lock stake + gross. R2's 5-arg lockForJob escrows both
+	// legs: worker's stake (value * stakeMultiplier) and publisher's gross
+	// (job.Value). SettleJob and ReleaseFromJob are mutually exclusive
+	// consumers of the lock record — Step 8 below picks one.
 	mult, ok := o.Config.StakeMultiplier[job.Category]
 	if !ok {
 		slog.Warn("no stake multiplier for category, using default 10x", "category", job.Category)
 		mult = defaultStakeMultiplier
 	}
 	lockAmount := types.Money(float64(job.Value) * mult)
-	if err := o.Ledger.LockForJob(job.Worker, job.ID, lockAmount); err != nil {
+	publisher := job.Publisher
+	if publisher == "" {
+		// Solo workers without an explicit publisher self-fund: worker
+		// acts as their own publisher for the gross leg. Preserves v0
+		// test fixtures that don't set job.Publisher.
+		publisher = job.Worker
+	}
+	if err := o.Ledger.LockForJob(job.Worker, publisher, job.ID, lockAmount, job.Value); err != nil {
 		wrapped := fmt.Errorf("orchestrator: %s: %w", "lock_stake", err)
 		outcome.Error = wrapped
 		o.emit("job_rejected", map[string]any{
@@ -327,33 +337,27 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 		}
 	}
 
-	// Step 8: Release + settle. Slashed funds go to the insurance reserve
-	// (the ledger handles that routing internally).
-	slashed, _, relErr := o.Ledger.ReleaseFromJob(job.ID, slashFraction)
-	if relErr != nil {
-		wrapped := fmt.Errorf("orchestrator: %s: %w", "release", relErr)
-		outcome.Error = wrapped
-		return outcome, wrapped
-	}
-	outcome.Slashed = slashed
-
-	// Look up pool tax rate for settlement. If the worker is pooled, use
-	// the pool's rate; if solo, zero.
+	// Step 8: Either release (slash path) OR settle (clean path) — never
+	// both. R2's lockForJob 5-arg model makes the two operations
+	// mutually-exclusive consumers of the lock record.
+	//
+	// poolTaxRate is looked up via the worker's pool, if pooled.
 	var poolTaxRate float64
 	workerPool, pooled := o.Federation.PoolOf(job.Worker)
 	if pooled {
 		poolTaxRate = o.Federation.PoolTaxRate(workerPool)
 	}
 
-	if slashFraction < 1.0 {
-		networkTaxRate, taxErr := o.Ledger.NetworkTaxRate()
-		if taxErr != nil {
-			wrapped := fmt.Errorf("orchestrator: %s: %w", "network tax rate", taxErr)
+	if slashFraction > 0 {
+		slashed, _, relErr := o.Ledger.ReleaseFromJob(job.ID, slashFraction)
+		if relErr != nil {
+			wrapped := fmt.Errorf("orchestrator: %s: %w", "release", relErr)
 			outcome.Error = wrapped
 			return outcome, wrapped
 		}
-		paid, sErr := o.Ledger.SettleJob(job.ID, job.Worker, job.Value,
-			networkTaxRate, poolTaxRate)
+		outcome.Slashed = slashed
+	} else {
+		paid, sErr := o.Ledger.SettleJob(job.ID, poolTaxRate)
 		if sErr != nil {
 			wrapped := fmt.Errorf("orchestrator: %s: %w", "settle", sErr)
 			outcome.Error = wrapped
@@ -434,7 +438,7 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 			"worker":         string(job.Worker),
 			"value":          int64(job.Value),
 			"slash_fraction": slashFraction,
-			"slashed":        int64(slashed),
+			"slashed":        int64(outcome.Slashed),
 			"paid_to_worker": int64(outcome.PaidToWorker),
 		})
 	}
@@ -479,8 +483,10 @@ func (o *Orchestrator) submitIdentityRegistration(job types.Job, outcome Outcome
 
 	// Lock the donation 1:1 from the registering node's deposited stake.
 	// The node must have deposited via the ledger before this Submit call.
+	// Identity registration is self-funded: worker = publisher, donation
+	// stake only (no separate gross payment).
 	donation := job.Value
-	if err := o.Ledger.LockForJob(job.Worker, job.ID, donation); err != nil {
+	if err := o.Ledger.LockForJob(job.Worker, job.Worker, job.ID, donation, 0); err != nil {
 		wrapped := fmt.Errorf("orchestrator: %s: %w", "register_lock", err)
 		outcome.Error = wrapped
 		o.emit("identity_rejected", map[string]any{

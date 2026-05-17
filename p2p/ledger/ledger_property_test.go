@@ -143,7 +143,7 @@ func runConservationIteration(t *testing.T, rng *rand.Rand, iter, opsPerIter int
 			n := randNode()
 			amt := randAmount()
 			jobID := types.JobID(fmt.Sprintf("iter%d-step%d", iter, step))
-			err := eng.LockForJob(n, jobID, amt)
+			err := eng.LockForJob(n, n, jobID, amt, 0)
 			switch {
 			case err == nil:
 				pending = append(pending, pendingJob{jobID, n, amt})

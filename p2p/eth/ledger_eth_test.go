@@ -143,13 +143,14 @@ func TestWriteMethodsReturnErrNoSignerWithoutSigner(t *testing.T) {
 	if err := e.WithdrawStake(1); !errors.Is(err, ErrNoSigner) {
 		t.Errorf("WithdrawStake without signer: got %v; want ErrNoSigner", err)
 	}
-	if err := e.LockForJob(node, job, 1); !errors.Is(err, ErrNoSigner) {
+	publisher := types.NodeID("0x0000000000000000000000000000000000000002")
+	if err := e.LockForJob(node, publisher, job, 1, 1); !errors.Is(err, ErrNoSigner) {
 		t.Errorf("LockForJob without signer: got %v; want ErrNoSigner", err)
 	}
 	if _, _, err := e.ReleaseFromJob(job, 0); !errors.Is(err, ErrNoSigner) {
 		t.Errorf("ReleaseFromJob without signer: got %v; want ErrNoSigner", err)
 	}
-	if _, err := e.SettleJob(job, node, 1, 0, 0); !errors.Is(err, ErrNoSigner) {
+	if _, err := e.SettleJob(job, 0); !errors.Is(err, ErrNoSigner) {
 		t.Errorf("SettleJob without signer: got %v; want ErrNoSigner", err)
 	}
 	if err := e.UpdateNetworkTaxRate(0.05); !errors.Is(err, ErrNoSigner) {

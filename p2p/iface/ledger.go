@@ -18,15 +18,27 @@ type LedgerEngine interface {
 	WithdrawStake(amount types.Gwei) error
 	GetStake(node types.NodeID) (types.Stake, error)
 
-	// Per-job escrow
-	LockForJob(node types.NodeID, jobID types.JobID, amount types.Gwei) error
-	// ReleaseFromJob returns (slashed, returnedToWorker, error).
-	// slashFraction == 0 means clean release; == 1 means full slash.
+	// LockForJob escrows both legs of the trade for `jobID`:
+	//   - worker's stake (stake), drawn from worker.AvailableWei
+	//   - publisher's gross payment (gross), drawn from publisher.AvailableWei
+	// The contract holds both balances until settlement or slashing
+	// consumes the lock record. SettleJob and ReleaseFromJob are mutually
+	// exclusive — each consumes the lock; never both for the same job.
+	LockForJob(worker, publisher types.NodeID, jobID types.JobID, stake, gross types.Gwei) error
+
+	// ReleaseFromJob is the slash-path consumer of the lock record. It
+	// splits the worker's stake by slashFraction (0..1): the slashed
+	// portion routes to the insurance reserve, the rest returns to the
+	// worker. The publisher's gross is refunded in full — no work was
+	// paid for. Returns (slashed, returnedToWorker, error).
 	ReleaseFromJob(jobID types.JobID, slashFraction float64) (slashed, returned types.Gwei, err error)
 
-	// Settlement of paid work after clean release
-	SettleJob(jobID types.JobID, worker types.NodeID, value types.Gwei,
-		networkTaxRate, poolTaxRate float64) (paid types.Gwei, err error)
+	// SettleJob is the clean-path consumer of the lock record. The
+	// contract reads (worker, publisher, stake, gross) from the lock
+	// itself; the iface only needs the poolTaxRate to know how the
+	// gross splits between network tax (already on-chain), pool tax,
+	// and the worker's net payout. Returns the worker's net wei paid.
+	SettleJob(jobID types.JobID, poolTaxRate float64) (paid types.Gwei, err error)
 
 	// Network tax accounting. v1.0 tightening: NetworkTaxRate now returns an
 	// error so chain-RPC failures propagate to callers instead of degrading
