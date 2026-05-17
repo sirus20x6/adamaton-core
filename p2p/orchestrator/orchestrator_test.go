@@ -196,6 +196,7 @@ func (a *fakeAudit) ReportDetectedFraud(types.AuditOutcome) {
 
 func (a *fakeAudit) RegisterVerifier(types.NodeID, int64, types.PoolID) error { return nil }
 func (a *fakeAudit) SetReferenceComputer(iface.ReferenceComputer)             {}
+func (a *fakeAudit) SetOnchainPoster(iface.OnchainPoster)                     {}
 
 var _ iface.AuditEngine = (*fakeAudit)(nil)
 
@@ -214,6 +215,22 @@ type fakeFederation struct {
 		value types.Money
 	}
 	onAuditCalled int
+
+	creditPolicies      map[types.NodeID]fakeCreditPolicy
+	debts               map[types.NodeID]map[types.NodeID]types.Gwei
+	outstandingExposure map[types.NodeID]types.Gwei
+	creditConsumed      []creditEvent
+	creditRepaid        []creditEvent
+
+	donationCredits []struct {
+		node  types.NodeID
+		value types.Money
+	}
+}
+
+type creditEvent struct {
+	creditor, debtor types.NodeID
+	amount           types.Gwei
 }
 
 func newFakeFederation(repCap int64) *fakeFederation {
@@ -245,7 +262,15 @@ func (f *fakeFederation) PoolTaxRate(pool types.PoolID) float64 {
 func (f *fakeFederation) GetReputation(types.NodeID) (types.Reputation, error) {
 	return types.Reputation{}, nil
 }
-func (f *fakeFederation) AddDonationCredit(types.NodeID, types.Money) error { return nil }
+func (f *fakeFederation) AddDonationCredit(node types.NodeID, value types.Money) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.donationCredits = append(f.donationCredits, struct {
+		node  types.NodeID
+		value types.Money
+	}{node, value})
+	return nil
+}
 func (f *fakeFederation) OnAuditOutcome(types.AuditOutcome) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -286,6 +311,93 @@ func (f *fakeFederation) DrainEvents() []types.TelemetryEvent {
 	out := f.emitted
 	f.emitted = nil
 	return out
+}
+
+// v1.0 credit-line methods. The fake's defaults are permissive (no
+// policy → ConsumeCredit returns false, RepayCredit no-ops); tests that
+// exercise the credit path install a fakeCreditPolicy via the helpers.
+
+type fakeCreditPolicy struct {
+	perNodeMax    types.Gwei
+	totalExposure types.Gwei
+}
+
+func (f *fakeFederation) SetPerClientCredit(client types.NodeID, perNodeMax types.Gwei, totalExposure types.Gwei) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.creditPolicies == nil {
+		f.creditPolicies = map[types.NodeID]fakeCreditPolicy{}
+	}
+	f.creditPolicies[client] = fakeCreditPolicy{perNodeMax: perNodeMax, totalExposure: totalExposure}
+	return nil
+}
+
+func (f *fakeFederation) ConsumeCredit(creditor, debtor types.NodeID, amount types.Gwei) (bool, error) {
+	if amount < 0 {
+		return false, errors.New("fake federation: amount must be non-negative")
+	}
+	if amount == 0 {
+		return true, nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	policy, ok := f.creditPolicies[creditor]
+	if !ok {
+		return false, nil
+	}
+	if f.debts == nil {
+		f.debts = map[types.NodeID]map[types.NodeID]types.Gwei{}
+	}
+	if f.debts[creditor] == nil {
+		f.debts[creditor] = map[types.NodeID]types.Gwei{}
+	}
+	if f.debts[creditor][debtor]+amount > policy.perNodeMax {
+		return false, nil
+	}
+	if f.outstandingExposure == nil {
+		f.outstandingExposure = map[types.NodeID]types.Gwei{}
+	}
+	if f.outstandingExposure[creditor]+amount > policy.totalExposure {
+		return false, nil
+	}
+	f.debts[creditor][debtor] += amount
+	f.outstandingExposure[creditor] += amount
+	f.creditConsumed = append(f.creditConsumed, creditEvent{creditor, debtor, amount})
+	return true, nil
+}
+
+func (f *fakeFederation) RepayCredit(creditor, debtor types.NodeID, amount types.Gwei) error {
+	if amount < 0 {
+		return errors.New("fake federation: amount must be non-negative")
+	}
+	if amount == 0 {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.debts == nil || f.debts[creditor] == nil {
+		return nil
+	}
+	cur := f.debts[creditor][debtor]
+	if amount > cur {
+		amount = cur
+	}
+	f.debts[creditor][debtor] = cur - amount
+	if f.outstandingExposure == nil {
+		f.outstandingExposure = map[types.NodeID]types.Gwei{}
+	}
+	f.outstandingExposure[creditor] -= amount
+	f.creditRepaid = append(f.creditRepaid, creditEvent{creditor, debtor, amount})
+	return nil
+}
+
+func (f *fakeFederation) OutstandingDebt(creditor, debtor types.NodeID) (types.Gwei, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.debts == nil || f.debts[creditor] == nil {
+		return 0, nil
+	}
+	return f.debts[creditor][debtor], nil
 }
 
 var _ iface.FederationEngine = (*fakeFederation)(nil)

@@ -5,12 +5,29 @@ import "time"
 
 // Money is the internal unit of account: micro-USDC (1e-6 USDC).
 // 1 USDC == 1_000_000 Money. int64 holds up to ~9.2 trillion USDC.
+//
+// v1.0 also exposes the same underlying type as Gwei (10⁻⁹ ETH); see the
+// Gwei alias below. Part B will replace Money with Gwei wholesale in a
+// later commit; until then, both names refer to the same int64 quantum
+// of value and the constants below give whichever magnitude you want.
 type Money int64
 
 const (
 	MicroUSDC Money = 1
 	MilliUSDC Money = 1_000
 	USDC      Money = 1_000_000
+)
+
+// Gwei is the v1.0 protocol's native unit: 10⁻⁹ ETH. Aliased to Money
+// during the v0→v1 transition; Part B's adapter relabels this in place
+// once the contracts land. Until then, callers may use either name —
+// they are the same type.
+type Gwei = Money
+
+const (
+	Gwei1    Gwei = 1
+	MilliETH Gwei = 1_000_000     // 0.001 ETH = 10⁶ gwei
+	ETH      Gwei = 1_000_000_000 // 1 ETH    = 10⁹ gwei
 )
 
 type NodeID string
@@ -21,8 +38,9 @@ type AuditID string
 type JobCategory string
 
 const (
-	JobEmbedding JobCategory = "embedding"
-	JobRerank    JobCategory = "rerank"
+	JobEmbedding            JobCategory = "embedding"
+	JobRerank               JobCategory = "rerank"
+	JobIdentityRegistration JobCategory = "identity-registration"
 )
 
 type Precision string
