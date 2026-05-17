@@ -98,14 +98,6 @@ func TestMixedScenario_OrchestratorEndToEnd(t *testing.T) {
 	}
 	scenario.InstallOnHarness(h)
 
-	// Tell the federation stub which worker each job belongs to so that
-	// OnAuditOutcome can attribute the reputation delta correctly. (Real
-	// FederationEngine implementations track the worker through a
-	// different mechanism.)
-	for _, job := range scenario.Jobs {
-		h.Federation.RegisterJobWorker(job.ID, job.Worker)
-	}
-
 	// Capture the pre-run insurance reserve baseline.
 	preReserve := h.Ledger.InsuranceReserve()
 	if preReserve != 0 {
