@@ -38,7 +38,7 @@ type HarnessOptions struct {
 	// InitialBalances pre-funds the named nodes with the given stake. The
 	// map is iterated once during NewHarness; subsequent changes have no
 	// effect.
-	InitialBalances map[types.NodeID]types.Money
+	InitialBalances map[types.NodeID]types.Gwei
 }
 
 // NewHarness wires up a fresh harness with stub engines, the provided
@@ -59,17 +59,22 @@ func NewHarness(opts HarnessOptions) *Harness {
 			continue
 		}
 		// Panic on error is fine here; InitialBalances is test-controlled.
-		if err := h.Ledger.DepositStake(node, amount); err != nil {
+		// DepositStakeAs is the test-only helper; the iface DepositStake
+		// only credits the stub's bound Identity, but the harness needs to
+		// seed many distinct nodes from one fixture map.
+		if err := h.Ledger.DepositStakeAs(node, amount); err != nil {
 			panic("testharness: InitialBalances DepositStake failed: " + err.Error())
 		}
 	}
 	return h
 }
 
-// FundNode is a thin wrapper around Ledger.DepositStake that panics on error;
-// tests use it to top up balances without bothering with the return value.
-func (h *Harness) FundNode(node types.NodeID, amount types.Money) {
-	if err := h.Ledger.DepositStake(node, amount); err != nil {
+// FundNode is a thin wrapper around the stub's test-only DepositStakeAs that
+// panics on error; tests use it to top up balances without bothering with the
+// return value. It bypasses the iface (which is bound to one signer) so a
+// single harness can fund any number of nodes.
+func (h *Harness) FundNode(node types.NodeID, amount types.Gwei) {
+	if err := h.Ledger.DepositStakeAs(node, amount); err != nil {
 		panic("testharness: FundNode: " + err.Error())
 	}
 }

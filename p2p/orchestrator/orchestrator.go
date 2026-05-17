@@ -346,8 +346,14 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 	}
 
 	if slashFraction < 1.0 {
+		networkTaxRate, taxErr := o.Ledger.NetworkTaxRate()
+		if taxErr != nil {
+			wrapped := fmt.Errorf("orchestrator: %s: %w", "network tax rate", taxErr)
+			outcome.Error = wrapped
+			return outcome, wrapped
+		}
 		paid, sErr := o.Ledger.SettleJob(job.ID, job.Worker, job.Value,
-			o.Ledger.NetworkTaxRate(), poolTaxRate)
+			networkTaxRate, poolTaxRate)
 		if sErr != nil {
 			wrapped := fmt.Errorf("orchestrator: %s: %w", "settle", sErr)
 			outcome.Error = wrapped

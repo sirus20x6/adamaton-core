@@ -19,30 +19,30 @@ func TestStubLedger_DepositLockRelease(t *testing.T) {
 	node := types.NodeID("worker-1")
 	jobID := types.JobID("job-1")
 
-	if err := l.DepositStake(node, 100*types.USDC); err != nil {
-		t.Fatalf("DepositStake: %v", err)
+	if err := l.DepositStakeAs(node, 100*types.ETH); err != nil {
+		t.Fatalf("DepositStakeAs: %v", err)
 	}
 	st, err := l.GetStake(node)
 	if err != nil {
 		t.Fatalf("GetStake: %v", err)
 	}
-	if st.Available != 100*types.USDC {
-		t.Fatalf("Available: got %d, want %d", st.Available, 100*types.USDC)
+	if st.Available != 100*types.ETH {
+		t.Fatalf("Available: got %d, want %d", st.Available, 100*types.ETH)
 	}
 
-	if err := l.LockForJob(node, jobID, 10*types.USDC); err != nil {
+	if err := l.LockForJob(node, jobID, 10*types.ETH); err != nil {
 		t.Fatalf("LockForJob: %v", err)
 	}
 	st, _ = l.GetStake(node)
-	if st.Available != 90*types.USDC {
-		t.Fatalf("Available after lock: got %d, want %d", st.Available, 90*types.USDC)
+	if st.Available != 90*types.ETH {
+		t.Fatalf("Available after lock: got %d, want %d", st.Available, 90*types.ETH)
 	}
-	if st.Locked[jobID] != 10*types.USDC {
-		t.Fatalf("Locked[%s]: got %d, want %d", jobID, st.Locked[jobID], 10*types.USDC)
+	if st.Locked[jobID] != 10*types.ETH {
+		t.Fatalf("Locked[%s]: got %d, want %d", jobID, st.Locked[jobID], 10*types.ETH)
 	}
 
 	// Double-lock should fail.
-	if err := l.LockForJob(node, jobID, 5*types.USDC); err == nil {
+	if err := l.LockForJob(node, jobID, 5*types.ETH); err == nil {
 		t.Fatalf("double lock should error")
 	}
 
@@ -51,11 +51,11 @@ func TestStubLedger_DepositLockRelease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReleaseFromJob clean: %v", err)
 	}
-	if slashed != 0 || returned != 10*types.USDC {
-		t.Fatalf("clean release: got slashed=%d returned=%d, want 0/%d", slashed, returned, 10*types.USDC)
+	if slashed != 0 || returned != 10*types.ETH {
+		t.Fatalf("clean release: got slashed=%d returned=%d, want 0/%d", slashed, returned, 10*types.ETH)
 	}
-	if l.InsuranceReserve() != 0 {
-		t.Fatalf("reserve after clean release: got %d, want 0", l.InsuranceReserve())
+	if reserve, _ := l.InsuranceReserve(); reserve != 0 {
+		t.Fatalf("reserve after clean release: got %d, want 0", reserve)
 	}
 }
 
@@ -64,21 +64,21 @@ func TestStubLedger_FullSlash(t *testing.T) {
 	node := types.NodeID("bad-worker")
 	jobID := types.JobID("bad-job")
 
-	if err := l.DepositStake(node, 100*types.USDC); err != nil {
-		t.Fatalf("DepositStake: %v", err)
+	if err := l.DepositStakeAs(node, 100*types.ETH); err != nil {
+		t.Fatalf("DepositStakeAs: %v", err)
 	}
-	if err := l.LockForJob(node, jobID, 50*types.USDC); err != nil {
+	if err := l.LockForJob(node, jobID, 50*types.ETH); err != nil {
 		t.Fatalf("LockForJob: %v", err)
 	}
 	slashed, returned, err := l.ReleaseFromJob(jobID, 1.0)
 	if err != nil {
 		t.Fatalf("ReleaseFromJob full slash: %v", err)
 	}
-	if slashed != 50*types.USDC || returned != 0 {
-		t.Fatalf("full slash: got slashed=%d returned=%d, want %d/0", slashed, returned, 50*types.USDC)
+	if slashed != 50*types.ETH || returned != 0 {
+		t.Fatalf("full slash: got slashed=%d returned=%d, want %d/0", slashed, returned, 50*types.ETH)
 	}
-	if l.InsuranceReserve() != 50*types.USDC {
-		t.Fatalf("reserve after full slash: got %d, want %d", l.InsuranceReserve(), 50*types.USDC)
+	if reserve, _ := l.InsuranceReserve(); reserve != 50*types.ETH {
+		t.Fatalf("reserve after full slash: got %d, want %d", reserve, 50*types.ETH)
 	}
 }
 
@@ -86,19 +86,19 @@ func TestStubLedger_SettleJob(t *testing.T) {
 	l := NewStubLedger()
 	worker := types.NodeID("worker")
 	jobID := types.JobID("job-pay")
-	value := types.Money(1000 * types.USDC)
+	value := types.Gwei(1000 * types.ETH)
 
 	paid, err := l.SettleJob(jobID, worker, value, 0.01, 0.0)
 	if err != nil {
 		t.Fatalf("SettleJob: %v", err)
 	}
-	expectedTax := types.Money(10 * types.USDC)
+	expectedTax := types.Gwei(10 * types.ETH)
 	expectedPaid := value - expectedTax
 	if paid != expectedPaid {
 		t.Fatalf("paid: got %d, want %d", paid, expectedPaid)
 	}
-	if l.InsuranceReserve() != expectedTax {
-		t.Fatalf("reserve: got %d, want %d", l.InsuranceReserve(), expectedTax)
+	if reserve, _ := l.InsuranceReserve(); reserve != expectedTax {
+		t.Fatalf("reserve: got %d, want %d", reserve, expectedTax)
 	}
 }
 
@@ -113,8 +113,12 @@ func TestStubLedger_UpdateNetworkTaxRate_Bounds(t *testing.T) {
 	if err := l.UpdateNetworkTaxRate(0.02); err != nil {
 		t.Fatalf("0.02 should be valid: %v", err)
 	}
-	if l.NetworkTaxRate() != 0.02 {
-		t.Fatalf("NetworkTaxRate: got %f, want 0.02", l.NetworkTaxRate())
+	rate, err := l.NetworkTaxRate()
+	if err != nil {
+		t.Fatalf("NetworkTaxRate: %v", err)
+	}
+	if rate != 0.02 {
+		t.Fatalf("NetworkTaxRate: got %f, want 0.02", rate)
 	}
 }
 
@@ -122,28 +126,31 @@ func TestStubLedger_PayoutFromReserve(t *testing.T) {
 	l := NewStubLedger()
 	worker := types.NodeID("victim")
 	// Seed the reserve via a settled job.
-	if _, err := l.SettleJob("seed", "irrelevant", 1000*types.USDC, 0.01, 0); err != nil {
+	if _, err := l.SettleJob("seed", "irrelevant", 1000*types.ETH, 0.01, 0); err != nil {
 		t.Fatalf("seed settle: %v", err)
 	}
-	startReserve := l.InsuranceReserve()
+	startReserve, err := l.InsuranceReserve()
+	if err != nil {
+		t.Fatalf("InsuranceReserve: %v", err)
+	}
 	if startReserve == 0 {
 		t.Fatalf("expected non-zero seed reserve")
 	}
-	if err := l.PayoutFromReserve(worker, 5*types.USDC, "restitution"); err != nil {
+	if err := l.PayoutFromReserve(worker, 5*types.ETH, "restitution"); err != nil {
 		t.Fatalf("PayoutFromReserve: %v", err)
 	}
-	if l.InsuranceReserve() != startReserve-5*types.USDC {
-		t.Fatalf("reserve after payout: got %d, want %d", l.InsuranceReserve(), startReserve-5*types.USDC)
+	if reserve, _ := l.InsuranceReserve(); reserve != startReserve-5*types.ETH {
+		t.Fatalf("reserve after payout: got %d, want %d", reserve, startReserve-5*types.ETH)
 	}
 	st, _ := l.GetStake(worker)
-	if st.Available != 5*types.USDC {
-		t.Fatalf("victim available: got %d, want %d", st.Available, 5*types.USDC)
+	if st.Available != 5*types.ETH {
+		t.Fatalf("victim available: got %d, want %d", st.Available, 5*types.ETH)
 	}
 }
 
 func TestStubAudit_DefaultPass(t *testing.T) {
 	a := NewStubAudit(true)
-	job := types.Job{ID: "j1", Worker: "w1", Category: types.JobEmbedding, Value: types.USDC}
+	job := types.Job{ID: "j1", Worker: "w1", Category: types.JobEmbedding, Value: types.ETH}
 	receipt := types.JobReceipt{JobID: "j1", Worker: "w1"}
 
 	audited, oc, err := a.SubmitJobForAudit(job, receipt)
@@ -221,8 +228,8 @@ func TestStubFederation_PoolJoinLeave(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RegisterPool: %v", err)
 	}
-	if err := f.JoinPool(worker, poolID, nil); err != nil {
-		t.Fatalf("JoinPool: %v", err)
+	if err := f.JoinPoolAs(worker, poolID, nil); err != nil {
+		t.Fatalf("JoinPoolAs: %v", err)
 	}
 	gotPool, ok := f.PoolOf(worker)
 	if !ok || gotPool != poolID {
@@ -231,8 +238,8 @@ func TestStubFederation_PoolJoinLeave(t *testing.T) {
 	if f.PoolTaxRate(poolID) != 0.005 {
 		t.Fatalf("PoolTaxRate: got %f, want 0.005", f.PoolTaxRate(poolID))
 	}
-	if err := f.LeavePool(worker); err != nil {
-		t.Fatalf("LeavePool: %v", err)
+	if err := f.LeavePoolAs(worker); err != nil {
+		t.Fatalf("LeavePoolAs: %v", err)
 	}
 	if _, ok := f.PoolOf(worker); ok {
 		t.Fatalf("worker should be solo after LeavePool")
@@ -242,12 +249,12 @@ func TestStubFederation_PoolJoinLeave(t *testing.T) {
 func TestStubFederation_RecordSettlement(t *testing.T) {
 	f := NewStubFederation()
 	poolID, _ := f.RegisterPool("op", iface.PoolParams{Operator: "op", Tax: 0.01})
-	if err := f.RecordSettlement(poolID, 100*types.USDC); err != nil {
+	if err := f.RecordSettlement(poolID, 100*types.ETH); err != nil {
 		t.Fatalf("RecordSettlement: %v", err)
 	}
 	p, _ := f.GetPool(poolID)
-	if p.Volume != 100*types.USDC {
-		t.Fatalf("Volume: got %d, want %d", p.Volume, 100*types.USDC)
+	if p.Volume != 100*types.ETH {
+		t.Fatalf("Volume: got %d, want %d", p.Volume, 100*types.ETH)
 	}
 }
 
@@ -269,8 +276,8 @@ func TestStubFederation_ReputationAndCap(t *testing.T) {
 	// Pooled: solo cap + endorsement + earned.
 	pooled := types.NodeID("pooled")
 	poolID, _ := f.RegisterPool("op", iface.PoolParams{Operator: "op"})
-	if err := f.JoinPool(pooled, poolID, nil); err != nil {
-		t.Fatalf("JoinPool: %v", err)
+	if err := f.JoinPoolAs(pooled, poolID, nil); err != nil {
+		t.Fatalf("JoinPoolAs: %v", err)
 	}
 	if err := f.SetPoolEndorsement(poolID, pooled, 250); err != nil {
 		t.Fatalf("SetPoolEndorsement: %v", err)

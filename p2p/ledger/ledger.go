@@ -39,9 +39,16 @@ var (
 
 // LedgerEngine is the in-memory v0 implementation of iface.LedgerEngine.
 // All methods are safe for concurrent use.
+//
+// v1.0 tightening: methods that the on-chain contract attributes to
+// msg.sender (DepositStake, WithdrawStake) no longer take a `node` arg.
+// The engine resolves them against its bound Identity. Tests that need
+// to seed many nodes from one engine instance should use the test-only
+// DepositStakeAs / WithdrawStakeAs helpers.
 type LedgerEngine struct {
 	mu sync.RWMutex
 
+	identity         types.NodeID
 	stakes           map[types.NodeID]*stakeRecord
 	jobOwners        map[types.JobID]types.NodeID // which node holds each locked job
 	insuranceReserve types.Money
@@ -52,6 +59,11 @@ type LedgerEngine struct {
 // Compile-time assertion that LedgerEngine satisfies the frozen interface.
 var _ iface.LedgerEngine = (*LedgerEngine)(nil)
 
+// ErrIdentityUnbound is returned by methods that operate on the engine's
+// bound Identity when no identity has been set. Tests should call
+// SetIdentity, or use the *As helpers that take an explicit node.
+var ErrIdentityUnbound = errors.New("ledger engine identity not bound; call SetIdentity or use *As helpers")
+
 // New returns a ready LedgerEngine with default tax rate and empty state.
 func New() *LedgerEngine {
 	return &LedgerEngine{
@@ -59,6 +71,15 @@ func New() *LedgerEngine {
 		jobOwners:      make(map[types.JobID]types.NodeID),
 		networkTaxRate: DefaultNetworkTaxRate,
 	}
+}
+
+// SetIdentity binds the engine to a node. DepositStake / WithdrawStake
+// (the iface methods the on-chain contract attributes to msg.sender)
+// resolve against this identity.
+func (e *LedgerEngine) SetIdentity(node types.NodeID) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.identity = node
 }
 
 // getOrCreate returns the stake record for node, creating one on demand.
@@ -72,8 +93,22 @@ func (e *LedgerEngine) getOrCreate(node types.NodeID) *stakeRecord {
 	return r
 }
 
-// DepositStake increments the node's Available balance.
-func (e *LedgerEngine) DepositStake(node types.NodeID, amount types.Money) error {
+// DepositStake credits the engine's bound identity. Errors if no identity
+// is bound — use SetIdentity first or call DepositStakeAs directly.
+func (e *LedgerEngine) DepositStake(amount types.Gwei) error {
+	e.mu.RLock()
+	id := e.identity
+	e.mu.RUnlock()
+	if id == "" {
+		return ErrIdentityUnbound
+	}
+	return e.DepositStakeAs(id, amount)
+}
+
+// DepositStakeAs credits a specific node. Test-only helper for fixtures
+// that seed multiple identities from one engine instance; not part of
+// the iface.
+func (e *LedgerEngine) DepositStakeAs(node types.NodeID, amount types.Gwei) error {
 	if amount <= 0 {
 		return fmt.Errorf("deposit stake for %s: %w", node, ErrInvalidAmount)
 	}
@@ -84,9 +119,21 @@ func (e *LedgerEngine) DepositStake(node types.NodeID, amount types.Money) error
 	return nil
 }
 
-// WithdrawStake decrements Available. Rejects withdrawal if any job is
-// currently locked for the node — locked capital must clear before exit.
-func (e *LedgerEngine) WithdrawStake(node types.NodeID, amount types.Money) error {
+// WithdrawStake debits the engine's bound identity. Errors if no identity
+// is bound — use SetIdentity first or call WithdrawStakeAs directly.
+func (e *LedgerEngine) WithdrawStake(amount types.Gwei) error {
+	e.mu.RLock()
+	id := e.identity
+	e.mu.RUnlock()
+	if id == "" {
+		return ErrIdentityUnbound
+	}
+	return e.WithdrawStakeAs(id, amount)
+}
+
+// WithdrawStakeAs debits a specific node. Test-only helper; not part of
+// the iface.
+func (e *LedgerEngine) WithdrawStakeAs(node types.NodeID, amount types.Gwei) error {
 	if amount <= 0 {
 		return fmt.Errorf("withdraw stake for %s: %w", node, ErrInvalidAmount)
 	}
@@ -210,11 +257,14 @@ func (e *LedgerEngine) SettleJob(jobID types.JobID, worker types.NodeID, value t
 	return paid, nil
 }
 
-// NetworkTaxRate returns the current network tax rate.
-func (e *LedgerEngine) NetworkTaxRate() float64 {
+// NetworkTaxRate returns the current network tax rate. The error return
+// is always nil for the in-memory engine; it exists to satisfy the v1.0
+// iface, which widened the signature so the on-chain adapter can
+// propagate RPC failures rather than silently degrade to 0.
+func (e *LedgerEngine) NetworkTaxRate() (float64, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.networkTaxRate
+	return e.networkTaxRate, nil
 }
 
 // UpdateNetworkTaxRate sets the network tax rate. Errors if newRate is
@@ -229,11 +279,13 @@ func (e *LedgerEngine) UpdateNetworkTaxRate(newRate float64) error {
 	return nil
 }
 
-// InsuranceReserve returns the current reserve balance.
-func (e *LedgerEngine) InsuranceReserve() types.Money {
+// InsuranceReserve returns the current reserve balance. The error return
+// is always nil for the in-memory engine; it exists to satisfy the v1.0
+// iface (see NetworkTaxRate for the same rationale).
+func (e *LedgerEngine) InsuranceReserve() (types.Gwei, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.insuranceReserve
+	return e.insuranceReserve, nil
 }
 
 // PayoutFromReserve transfers amount from the insurance reserve to the

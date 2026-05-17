@@ -60,9 +60,22 @@ func (e *Engine) RegisterPool(operator types.NodeID, params iface.PoolParams) (t
 	return id, nil
 }
 
-// JoinPool adds node to the given pool. The attestation is recorded as
-// proof of intent; v0 accepts any non-empty byte slice.
-func (e *Engine) JoinPool(node types.NodeID, pool types.PoolID, attestation []byte) error {
+// JoinPool adds the engine's bound identity to the given pool. Errors
+// if no identity is bound — use SetIdentity first or call JoinPoolAs.
+func (e *Engine) JoinPool(pool types.PoolID, attestation []byte) error {
+	e.mu.RLock()
+	id := e.identity
+	e.mu.RUnlock()
+	if id == "" {
+		return ErrIdentityUnbound
+	}
+	return e.JoinPoolAs(id, pool, attestation)
+}
+
+// JoinPoolAs adds a specific node to the given pool. Test-only helper;
+// not part of the iface. The attestation is recorded as proof of intent;
+// v0 accepts any non-empty byte slice.
+func (e *Engine) JoinPoolAs(node types.NodeID, pool types.PoolID, attestation []byte) error {
 	if node == "" {
 		return errors.New("federation: node NodeID is empty")
 	}
@@ -96,9 +109,22 @@ func (e *Engine) JoinPool(node types.NodeID, pool types.PoolID, attestation []by
 	return nil
 }
 
-// LeavePool removes node from whichever pool it currently belongs to and
-// drops any pool endorsement the operator had granted it.
-func (e *Engine) LeavePool(node types.NodeID) error {
+// LeavePool removes the engine's bound identity from its pool. Errors
+// if no identity is bound — use SetIdentity first or call LeavePoolAs.
+func (e *Engine) LeavePool() error {
+	e.mu.RLock()
+	id := e.identity
+	e.mu.RUnlock()
+	if id == "" {
+		return ErrIdentityUnbound
+	}
+	return e.LeavePoolAs(id)
+}
+
+// LeavePoolAs removes a specific node from whichever pool it currently
+// belongs to and drops any pool endorsement. Test-only helper; not part
+// of the iface.
+func (e *Engine) LeavePoolAs(node types.NodeID) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 

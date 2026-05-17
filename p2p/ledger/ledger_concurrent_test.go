@@ -31,7 +31,7 @@ func TestConcurrentLockSameNode(t *testing.T) {
 	const node = types.NodeID("nodeA")
 
 	eng := ledger.New()
-	if err := eng.DepositStake(node, startingFunds); err != nil {
+	if err := eng.DepositStakeAs(node, startingFunds); err != nil {
 		t.Fatalf("seed deposit: %v", err)
 	}
 
@@ -100,7 +100,7 @@ func TestConcurrentDepositWithdraw(t *testing.T) {
 	const node = types.NodeID("nodeA")
 
 	eng := ledger.New()
-	if err := eng.DepositStake(node, startingFunds); err != nil {
+	if err := eng.DepositStakeAs(node, startingFunds); err != nil {
 		t.Fatalf("seed deposit: %v", err)
 	}
 
@@ -122,13 +122,13 @@ func TestConcurrentDepositWithdraw(t *testing.T) {
 			r.Shuffle(len(ops), func(i, j int) { ops[i], ops[j] = ops[j], ops[i] })
 			for _, isWithdraw := range ops {
 				if isWithdraw {
-					if err := eng.WithdrawStake(node, opAmount); err != nil {
+					if err := eng.WithdrawStakeAs(node, opAmount); err != nil {
 						atomic.AddInt64(&withdrawErrs, 1)
 						t.Errorf("WithdrawStake: %v", err)
 						return
 					}
 				} else {
-					if err := eng.DepositStake(node, opAmount); err != nil {
+					if err := eng.DepositStakeAs(node, opAmount); err != nil {
 						atomic.AddInt64(&depositErrs, 1)
 						t.Errorf("DepositStake: %v", err)
 						return
@@ -181,17 +181,17 @@ func TestConcurrentSettleAndLockNoDeadlock(t *testing.T) {
 	)
 
 	eng := ledger.New()
-	if err := eng.DepositStake(worker, startingFunds); err != nil {
+	if err := eng.DepositStakeAs(worker, startingFunds); err != nil {
 		t.Fatalf("seed deposit worker: %v", err)
 	}
 	// Brief: "Deposit 0 USDC to worker2" — DepositStake rejects
 	// non-positive, so prime the node by depositing a tiny amount and
 	// withdrawing it back. The conservation invariant uses
 	// totalDeposits-totalWithdraws so this nets to 0.
-	if err := eng.DepositStake(worker2, types.USDC); err != nil {
+	if err := eng.DepositStakeAs(worker2, types.USDC); err != nil {
 		t.Fatalf("seed deposit worker2: %v", err)
 	}
-	if err := eng.WithdrawStake(worker2, types.USDC); err != nil {
+	if err := eng.WithdrawStakeAs(worker2, types.USDC); err != nil {
 		t.Fatalf("seed withdraw worker2: %v", err)
 	}
 	// Net cash injected by the test driver via Deposit/Withdraw.
@@ -275,12 +275,13 @@ func TestConcurrentSettleAndLockNoDeadlock(t *testing.T) {
 	for _, v := range s2.Locked {
 		lockedSum += v
 	}
-	total := s1.Available + s2.Available + lockedSum + eng.InsuranceReserve()
+	reserve, _ := eng.InsuranceReserve()
+	total := s1.Available + s2.Available + lockedSum + reserve
 	expected := netInjected + types.Money(atomic.LoadInt64(&settleInjections))
 	if total != expected {
 		t.Errorf("conservation violation: total=%d expected=%d delta=%d "+
 			"(worker.Available=%d worker2.Available=%d locked=%d reserve=%d)",
 			total, expected, total-expected,
-			s1.Available, s2.Available, lockedSum, eng.InsuranceReserve())
+			s1.Available, s2.Available, lockedSum, reserve)
 	}
 }

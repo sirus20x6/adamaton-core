@@ -29,7 +29,7 @@ import (
 // matter for assertions.
 type inlineHonestProvider struct{}
 
-func (inlineHonestProvider) Quote(job types.Job) (types.Money, bool) {
+func (inlineHonestProvider) Quote(job types.Job) (types.Gwei, bool) {
 	return job.Value, true
 }
 
@@ -54,7 +54,7 @@ func TestMixedScenario_OrchestratorEndToEnd(t *testing.T) {
 	const (
 		numJobs    = 100
 		fraudCount = 10
-		jobValue   = types.Money(1 * types.USDC)
+		jobValue   = types.Gwei(1 * types.ETH)
 	)
 
 	publisher := types.NodeID("publisher-1")
@@ -67,9 +67,9 @@ func TestMixedScenario_OrchestratorEndToEnd(t *testing.T) {
 	// Pre-fund each worker with enough stake to cover 100 jobs worth of
 	// locks (10x stake multiplier × 1 USDC value = 10 USDC per job).
 	// 1000 USDC each is comfortable headroom.
-	initial := make(map[types.NodeID]types.Money, len(workers))
+	initial := make(map[types.NodeID]types.Gwei, len(workers))
 	for _, w := range workers {
-		initial[w] = 1000 * types.USDC
+		initial[w] = 1000 * types.ETH
 	}
 
 	h := testharness.NewHarness(testharness.HarnessOptions{
@@ -99,7 +99,10 @@ func TestMixedScenario_OrchestratorEndToEnd(t *testing.T) {
 	scenario.InstallOnHarness(h)
 
 	// Capture the pre-run insurance reserve baseline.
-	preReserve := h.Ledger.InsuranceReserve()
+	preReserve, err := h.Ledger.InsuranceReserve()
+	if err != nil {
+		t.Fatalf("InsuranceReserve: %v", err)
+	}
 	if preReserve != 0 {
 		t.Fatalf("preReserve: got %d, want 0", preReserve)
 	}
@@ -108,8 +111,8 @@ func TestMixedScenario_OrchestratorEndToEnd(t *testing.T) {
 	var (
 		passed         int
 		slashed        int
-		totalPaid      types.Money
-		totalSlashedMv types.Money
+		totalPaid      types.Gwei
+		totalSlashedMv types.Gwei
 	)
 	for _, job := range scenario.Jobs {
 		outcome, err := o.Submit(job)
@@ -153,13 +156,17 @@ func TestMixedScenario_OrchestratorEndToEnd(t *testing.T) {
 
 	// Cross-check totals across the run. Sum of payouts to workers must
 	// equal (value - networkTax) × passed.
-	wantTotalPaid := types.Money(numJobs-fraudCount)*jobValue -
-		types.Money(float64((numJobs-fraudCount)*int(jobValue))*h.Ledger.NetworkTaxRate())
+	networkTaxRate, err := h.Ledger.NetworkTaxRate()
+	if err != nil {
+		t.Fatalf("NetworkTaxRate: %v", err)
+	}
+	wantTotalPaid := types.Gwei(numJobs-fraudCount)*jobValue -
+		types.Gwei(float64((numJobs-fraudCount)*int(jobValue))*networkTaxRate)
 	if totalPaid != wantTotalPaid {
 		t.Errorf("totalPaid: got %d, want %d", totalPaid, wantTotalPaid)
 	}
 	// Sum of slashed amounts must equal fraudCount × lockedStake.
-	wantTotalSlashed := types.Money(fraudCount) * jobValue * 10
+	wantTotalSlashed := types.Gwei(fraudCount) * jobValue * 10
 	if totalSlashedMv != wantTotalSlashed {
 		t.Errorf("totalSlashed: got %d, want %d", totalSlashedMv, wantTotalSlashed)
 	}
@@ -172,12 +179,15 @@ func TestMixedScenario_OrchestratorEndToEnd(t *testing.T) {
 	// At 1 USDC per job, 10x stake multiplier, 1% network tax:
 	//   per-honest tax = 1 USDC × 0.01 = 0.01 USDC = 10000 micro-USDC
 	//   per-malicious slash = 1 USDC × 10 = 10 USDC = 10_000_000 micro-USDC
-	wantNetworkTaxContribution := types.Money(
-		float64((numJobs-fraudCount)*int(jobValue)) * h.Ledger.NetworkTaxRate(),
+	wantNetworkTaxContribution := types.Gwei(
+		float64((numJobs-fraudCount)*int(jobValue)) * networkTaxRate,
 	)
-	wantSlashContribution := types.Money(fraudCount) * jobValue * 10 // stake multiplier
+	wantSlashContribution := types.Gwei(fraudCount) * jobValue * 10 // stake multiplier
 	wantReserve := wantNetworkTaxContribution + wantSlashContribution
-	gotReserve := h.Ledger.InsuranceReserve()
+	gotReserve, err := h.Ledger.InsuranceReserve()
+	if err != nil {
+		t.Fatalf("InsuranceReserve: %v", err)
+	}
 	if gotReserve != wantReserve {
 		t.Errorf("insurance reserve: got %d, want %d (tax=%d, slash=%d)",
 			gotReserve, wantReserve, wantNetworkTaxContribution, wantSlashContribution)

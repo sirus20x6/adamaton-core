@@ -91,7 +91,7 @@ func TestEndToEndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RegisterPool: %v", err)
 	}
-	if err := e.JoinPool(worker, pool, []byte("att")); err != nil {
+	if err := e.JoinPoolAs(worker, pool, []byte("att")); err != nil {
 		t.Fatalf("JoinPool: %v", err)
 	}
 
@@ -223,7 +223,7 @@ func TestConcurrentOps(t *testing.T) {
 			}
 
 			// Join a worker to this pool.
-			if err := e.JoinPool(worker, pool, []byte("att")); err != nil {
+			if err := e.JoinPoolAs(worker, pool, []byte("att")); err != nil {
 				t.Errorf("JoinPool: %v", err)
 				return
 			}

@@ -11,7 +11,7 @@ import (
 // mustDeposit deposits and fails the test on any error.
 func mustDeposit(t *testing.T, e *ledger.LedgerEngine, node types.NodeID, amount types.Money) {
 	t.Helper()
-	if err := e.DepositStake(node, amount); err != nil {
+	if err := e.DepositStakeAs(node, amount); err != nil {
 		t.Fatalf("DepositStake(%s, %d): %v", node, amount, err)
 	}
 }
@@ -101,7 +101,7 @@ func TestHonestJobFlow(t *testing.T) {
 
 	// Reserve = 10 USDC * 0.03 = 300_000 micro.
 	wantReserve := types.Money(300_000)
-	if got := e.InsuranceReserve(); got != wantReserve {
+	if got, _ := e.InsuranceReserve(); got != wantReserve {
 		t.Fatalf("InsuranceReserve: got %d, want %d", got, wantReserve)
 	}
 }
@@ -126,7 +126,7 @@ func TestFullSlash(t *testing.T) {
 	if returned != 0 {
 		t.Fatalf("returned: got %d, want 0", returned)
 	}
-	if got := e.InsuranceReserve(); got != 10*types.USDC {
+	if got, _ := e.InsuranceReserve(); got != 10*types.USDC {
 		t.Fatalf("InsuranceReserve: got %d, want %d", got, 10*types.USDC)
 	}
 	if got := getAvailable(t, e, node); got != 90*types.USDC {
@@ -162,7 +162,7 @@ func TestPartialSlash(t *testing.T) {
 	if returned != 5*types.USDC {
 		t.Fatalf("returned: got %d, want %d", returned, 5*types.USDC)
 	}
-	if got := e.InsuranceReserve(); got != 5*types.USDC {
+	if got, _ := e.InsuranceReserve(); got != 5*types.USDC {
 		t.Fatalf("InsuranceReserve: got %d, want %d", got, 5*types.USDC)
 	}
 	// Available = 90 + 5 returned = 95 USDC.
@@ -183,7 +183,7 @@ func TestTaxAccounting(t *testing.T) {
 	mustLock(t, e, node, jobID, value)
 	mustRelease(t, e, jobID, 0.0)
 
-	reserveBefore := e.InsuranceReserve()
+	reserveBefore, _ := e.InsuranceReserve()
 	availableBefore := getAvailable(t, e, node)
 
 	paid := mustSettle(t, e, jobID, node, value, 0.01, 0.02)
@@ -196,7 +196,8 @@ func TestTaxAccounting(t *testing.T) {
 
 	// Reserve grew by exactly 3% of value.
 	wantReserveDelta := types.Money(300_000)
-	if got := e.InsuranceReserve() - reserveBefore; got != wantReserveDelta {
+	reserveAfter, _ := e.InsuranceReserve()
+	if got := reserveAfter - reserveBefore; got != wantReserveDelta {
 		t.Fatalf("reserve delta: got %d, want %d (3%% of %d)", got, wantReserveDelta, value)
 	}
 
@@ -237,7 +238,7 @@ func TestWithdrawGuards(t *testing.T) {
 	mustLock(t, e, node, jobID, 10*types.USDC)
 
 	// Withdraw while a lock exists must fail.
-	err := e.WithdrawStake(node, 50*types.USDC)
+	err := e.WithdrawStakeAs(node, 50*types.USDC)
 	if err == nil {
 		t.Fatal("WithdrawStake while lock held should error, got nil")
 	}
@@ -248,7 +249,7 @@ func TestWithdrawGuards(t *testing.T) {
 	// Release the lock with no slash; available should now be 100 again.
 	mustRelease(t, e, jobID, 0.0)
 
-	if err := e.WithdrawStake(node, 50*types.USDC); err != nil {
+	if err := e.WithdrawStakeAs(node, 50*types.USDC); err != nil {
 		t.Fatalf("WithdrawStake after release: %v", err)
 	}
 	if got := getAvailable(t, e, node); got != 50*types.USDC {
@@ -348,7 +349,7 @@ func TestCapitalEfficiency(t *testing.T) {
 func TestTaxRateGuards(t *testing.T) {
 	t.Run("default rate before any update", func(t *testing.T) {
 		e := ledger.New()
-		if got := e.NetworkTaxRate(); got != ledger.DefaultNetworkTaxRate {
+		if got, _ := e.NetworkTaxRate(); got != ledger.DefaultNetworkTaxRate {
 			t.Fatalf("default NetworkTaxRate: got %v, want %v", got, ledger.DefaultNetworkTaxRate)
 		}
 	})
@@ -384,7 +385,7 @@ func TestTaxRateGuards(t *testing.T) {
 			if err != nil {
 				t.Fatalf("UpdateNetworkTaxRate(%v): %v", tc.rate, err)
 			}
-			if got := e.NetworkTaxRate(); got != tc.rate {
+			if got, _ := e.NetworkTaxRate(); got != tc.rate {
 				t.Fatalf("NetworkTaxRate after update: got %v, want %v", got, tc.rate)
 			}
 		})
@@ -404,7 +405,7 @@ func TestPayoutFromReserve(t *testing.T) {
 	mustLock(t, e, node, jobID, 10*types.USDC)
 	mustRelease(t, e, jobID, 1.0)
 
-	if got := e.InsuranceReserve(); got != 10*types.USDC {
+	if got, _ := e.InsuranceReserve(); got != 10*types.USDC {
 		t.Fatalf("reserve after full slash: got %d, want %d", got, 10*types.USDC)
 	}
 
@@ -421,7 +422,7 @@ func TestPayoutFromReserve(t *testing.T) {
 	if err := e.PayoutFromReserve(recipient, 3*types.USDC, "audit_reward"); err != nil {
 		t.Fatalf("PayoutFromReserve(3 USDC): %v", err)
 	}
-	if got := e.InsuranceReserve(); got != 7*types.USDC {
+	if got, _ := e.InsuranceReserve(); got != 7*types.USDC {
 		t.Fatalf("reserve after payout: got %d, want %d", got, 7*types.USDC)
 	}
 	if got := getAvailable(t, e, recipient); got != 3*types.USDC {
@@ -466,7 +467,7 @@ func TestDepositInvalidAmount(t *testing.T) {
 	const node types.NodeID = "node-A"
 
 	for _, amt := range []types.Money{0, -5, -1, types.Money(-1 * types.USDC)} {
-		err := e.DepositStake(node, amt)
+		err := e.DepositStakeAs(node, amt)
 		if err == nil {
 			t.Fatalf("DepositStake(%d) should error, got nil", amt)
 		}

@@ -8,7 +8,7 @@ import (
 
 func TestSetPerClientCredit_HappyPath(t *testing.T) {
 	e := New()
-	if err := e.SetPerClientCredit("pub", 100, 1000); err != nil {
+	if err := e.SetPerClientCreditAs("pub", 100, 1000); err != nil {
 		t.Fatalf("SetPerClientCredit: %v", err)
 	}
 	if got, _ := e.OutstandingDebt("pub", "any"); got != 0 {
@@ -18,17 +18,17 @@ func TestSetPerClientCredit_HappyPath(t *testing.T) {
 
 func TestSetPerClientCredit_RejectsNegative(t *testing.T) {
 	e := New()
-	if err := e.SetPerClientCredit("pub", -1, 100); err == nil {
+	if err := e.SetPerClientCreditAs("pub", -1, 100); err == nil {
 		t.Fatalf("negative perNodeMax should error")
 	}
-	if err := e.SetPerClientCredit("pub", 100, -1); err == nil {
+	if err := e.SetPerClientCreditAs("pub", 100, -1); err == nil {
 		t.Fatalf("negative totalExposure should error")
 	}
 }
 
 func TestSetPerClientCredit_RejectsInverted(t *testing.T) {
 	e := New()
-	if err := e.SetPerClientCredit("pub", 1000, 100); err == nil {
+	if err := e.SetPerClientCreditAs("pub", 1000, 100); err == nil {
 		t.Fatalf("perNodeMax > totalExposure should error")
 	}
 }
@@ -43,7 +43,7 @@ func TestConsumeCredit_NoPolicyReturnsFalse(t *testing.T) {
 
 func TestConsumeCredit_HappyPath(t *testing.T) {
 	e := New()
-	_ = e.SetPerClientCredit("pub", 100, 1000)
+	_ = e.SetPerClientCreditAs("pub", 100, 1000)
 
 	ok, err := e.ConsumeCredit("pub", "worker", 50)
 	if err != nil {
@@ -59,7 +59,7 @@ func TestConsumeCredit_HappyPath(t *testing.T) {
 
 func TestConsumeCredit_RejectsOverPerNodeMax(t *testing.T) {
 	e := New()
-	_ = e.SetPerClientCredit("pub", 100, 1000)
+	_ = e.SetPerClientCreditAs("pub", 100, 1000)
 	_, _ = e.ConsumeCredit("pub", "worker", 80)
 
 	ok, err := e.ConsumeCredit("pub", "worker", 50) // would push to 130 > 100
@@ -73,7 +73,7 @@ func TestConsumeCredit_RejectsOverPerNodeMax(t *testing.T) {
 
 func TestConsumeCredit_RejectsOverTotalExposure(t *testing.T) {
 	e := New()
-	_ = e.SetPerClientCredit("pub", 60, 100)
+	_ = e.SetPerClientCreditAs("pub", 60, 100)
 	_, _ = e.ConsumeCredit("pub", "w1", 60)
 	_, _ = e.ConsumeCredit("pub", "w2", 30) // total now 90
 
@@ -85,7 +85,7 @@ func TestConsumeCredit_RejectsOverTotalExposure(t *testing.T) {
 
 func TestConsumeCredit_ZeroAmountAccepted(t *testing.T) {
 	e := New()
-	_ = e.SetPerClientCredit("pub", 100, 1000)
+	_ = e.SetPerClientCreditAs("pub", 100, 1000)
 	ok, err := e.ConsumeCredit("pub", "worker", 0)
 	if !ok || err != nil {
 		t.Fatalf("zero consume: want (true, nil), got (%v, %v)", ok, err)
@@ -102,7 +102,7 @@ func TestConsumeCredit_NegativeAmountErrors(t *testing.T) {
 
 func TestRepayCredit_HappyPath(t *testing.T) {
 	e := New()
-	_ = e.SetPerClientCredit("pub", 100, 1000)
+	_ = e.SetPerClientCreditAs("pub", 100, 1000)
 	_, _ = e.ConsumeCredit("pub", "worker", 50)
 
 	if err := e.RepayCredit("pub", "worker", 30); err != nil {
@@ -115,7 +115,7 @@ func TestRepayCredit_HappyPath(t *testing.T) {
 
 func TestRepayCredit_ClampsToOutstanding(t *testing.T) {
 	e := New()
-	_ = e.SetPerClientCredit("pub", 100, 1000)
+	_ = e.SetPerClientCreditAs("pub", 100, 1000)
 	_, _ = e.ConsumeCredit("pub", "worker", 50)
 
 	if err := e.RepayCredit("pub", "worker", 999); err != nil {
@@ -142,7 +142,7 @@ func TestRepayCredit_NegativeAmountErrors(t *testing.T) {
 
 func TestRepayCredit_FreesPerNodeAndTotalQuota(t *testing.T) {
 	e := New()
-	_ = e.SetPerClientCredit("pub", 100, 200)
+	_ = e.SetPerClientCreditAs("pub", 100, 200)
 	_, _ = e.ConsumeCredit("pub", "worker", 100) // hits per-node cap
 
 	ok, _ := e.ConsumeCredit("pub", "worker", 10) // rejected — per-node full
