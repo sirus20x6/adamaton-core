@@ -101,7 +101,6 @@ func (a *Anvil) DeployWithConfig(t *testing.T, cfg DeployConfig) error {
 		"--rpc-url", a.URL,
 		"--broadcast",
 		"--private-key", a.Accounts.Founder.PrivateKeyHex,
-		"--silent",
 		"--json",
 	}
 	cmd := exec.Command("forge", args...)
@@ -132,8 +131,20 @@ func (a *Anvil) DeployWithConfig(t *testing.T, cfg DeployConfig) error {
 
 // parseBroadcastAddresses reads Foundry's broadcast log
 // (<contractsDir>/broadcast/<ScriptName>/<chainID>/run-latest.json) and
-// extracts the deployed addresses for the contracts the v1.0 suite cares
-// about: Registry, Ledger, Federation, Audit.
+// extracts the proxy addresses for the v1.0 contracts.
+//
+// Deploy.s.sol emits 8 CREATE transactions in the order
+//
+//	Registry-impl, Registry-proxy (ERC1967Proxy),
+//	Ledger-impl,   Ledger-proxy,
+//	Federation-impl, Federation-proxy,
+//	Audit-impl,    Audit-proxy
+//
+// We pair each impl with the immediately-following ERC1967Proxy and record
+// the proxy address — that is the canonical contract entry point with all
+// the role state from initialize(). Picking up the impl instead would route
+// every later call (e.g. BootstrapGenesis) at an uninitialized contract
+// where the founder has no roles, producing AccessControlUnauthorizedAccount.
 func parseBroadcastAddresses(contractsDir, scriptRel string, chainID int64) (eth.ContractAddresses, error) {
 	scriptBase := filepath.Base(scriptRel)
 	broadcastPath := filepath.Join(
@@ -157,20 +168,30 @@ func parseBroadcastAddresses(contractsDir, scriptRel string, chainID int64) (eth
 	}
 
 	var addrs eth.ContractAddresses
+	var pendingImpl string
 	for _, tx := range log.Transactions {
 		if !strings.EqualFold(tx.TransactionType, "CREATE") && !strings.EqualFold(tx.TransactionType, "CREATE2") {
 			continue
 		}
-		addr := common.HexToAddress(tx.ContractAddress)
 		switch tx.ContractName {
-		case "Registry":
-			addrs.Registry = addr
-		case "Ledger":
-			addrs.Ledger = addr
-		case "Federation":
-			addrs.Federation = addr
-		case "Audit":
-			addrs.Audit = addr
+		case "Registry", "Ledger", "Federation", "Audit":
+			pendingImpl = tx.ContractName
+		case "ERC1967Proxy":
+			if pendingImpl == "" {
+				continue
+			}
+			addr := common.HexToAddress(tx.ContractAddress)
+			switch pendingImpl {
+			case "Registry":
+				addrs.Registry = addr
+			case "Ledger":
+				addrs.Ledger = addr
+			case "Federation":
+				addrs.Federation = addr
+			case "Audit":
+				addrs.Audit = addr
+			}
+			pendingImpl = ""
 		}
 	}
 	if isZeroAddrs(addrs) {

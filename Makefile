@@ -13,7 +13,7 @@ INT_TIMEOUT  ?= 5m
 PKG_ETH       := ./p2p/eth/...
 PKG_HARNESS   := ./p2p/eth/testharness/...
 
-.PHONY: help unit vet integration anvil-up foundry-test clean check
+.PHONY: help unit vet integration anvil-up foundry-test e2e-anvil clean check
 
 help: ## Show this help.
 	@echo "Targets:"
@@ -23,6 +23,7 @@ help: ## Show this help.
 	@echo "  integration   Run integration tests with -tags integration (requires anvil)."
 	@echo "  anvil-up      Start anvil on :8545 in the foreground (manual debug)."
 	@echo "  foundry-test  Run 'forge test -vvv' in core/contracts if present."
+	@echo "  e2e-anvil     Run Phase 5 Anvil-backed end-to-end tests (requires anvil + forge)."
 	@echo "  check         vet + unit + integration (non-blocking)."
 	@echo "  clean         Remove stray *.log files in the worktree."
 
@@ -44,6 +45,18 @@ foundry-test: ## Forge test if Part A's contracts are present.
 	else \
 		echo "Part A contracts not present"; \
 	fi
+
+e2e-anvil: ## Phase 5 Anvil end-to-end tests (anvil + forge required).
+	@command -v anvil >/dev/null 2>&1 || { \
+		echo "anvil not found on PATH — install Foundry: https://book.getfoundry.sh/getting-started/installation"; \
+		exit 1; \
+	}
+	@command -v forge >/dev/null 2>&1 || { \
+		echo "forge not found on PATH — install Foundry: https://book.getfoundry.sh/getting-started/installation"; \
+		exit 1; \
+	}
+	git submodule update --init --recursive contracts/lib/forge-std contracts/lib/openzeppelin-contracts-upgradeable
+	GOWORK=$(GOWORK) $(GO) test ./p2p/eth/testharness/ -run '^TestE2E_' -count=1 -timeout 300s -v
 
 clean: ## Remove stray *.log files.
 	@find . -maxdepth 4 -type f -name '*.log' -print -delete 2>/dev/null || true
