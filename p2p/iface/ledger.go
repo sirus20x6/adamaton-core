@@ -1,17 +1,7 @@
-// Package iface declares the engine interfaces implemented by the p2p
-// packages (ledger, audit, federation). Engines touch each other only via
-// these signatures.
-//
-// Bootstrap note: this file is a verbatim copy of the interface declaration
-// in docs/p2p-plan/01-contracts.md. Part 1 owns the canonical version.
-// When Part 1's branch lands, this file will be replaced during rebase.
-// Do not edit independently of the plan contract.
 package iface
 
 import "github.com/sirus20x6/adamaton-core/p2p/types"
 
-// LedgerEngine is the economic engine — stake, escrow, slashing, tax
-// accounting, and the insurance reserve.
 type LedgerEngine interface {
 	// Stake management
 	DepositStake(node types.NodeID, amount types.Money) error

@@ -1,9 +1,4 @@
-// Package types defines shared value types used across the p2p engines.
-//
-// Bootstrap note: this file is a verbatim copy of the type declarations in
-// docs/p2p-plan/01-contracts.md. Part 1 owns the canonical version under
-// core/p2p/types/. When Part 1's branch lands, this file will be replaced
-// during rebase. Do not edit independently of the plan contract.
+// Package types defines shared types for the P2P compute network. See docs/p2p-plan/01-contracts.md for the canonical contract.
 package types
 
 import "time"
@@ -79,6 +74,7 @@ type Reputation struct {
 type AuditOutcome struct {
 	ID          AuditID
 	JobID       JobID
+	Worker      NodeID // worker whose output was audited; AuditEngine populates from job.Worker
 	Verifiers   []NodeID
 	Similarity  float64 // 0..1 (1.0 = bit-exact)
 	Pass        bool
