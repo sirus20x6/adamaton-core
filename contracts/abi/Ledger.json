@@ -1,0 +1,19 @@
+[
+  {"type":"function","name":"initialize","inputs":[{"name":"safe","type":"address"},{"name":"orchestratorRoleHolder","type":"address"},{"name":"auditRoleHolder","type":"address"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"depositStake","inputs":[],"outputs":[],"stateMutability":"payable"},
+  {"type":"function","name":"withdrawStake","inputs":[{"name":"weiAmount","type":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"getStake","inputs":[{"name":"node","type":"address"}],"outputs":[{"name":"available","type":"uint256"},{"name":"lockedTotal","type":"uint256"}],"stateMutability":"view"},
+  {"type":"function","name":"lockForJob","inputs":[{"name":"node","type":"address"},{"name":"jobId","type":"bytes32"},{"name":"weiAmount","type":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"releaseFromJob","inputs":[{"name":"jobId","type":"bytes32"},{"name":"slashFractionBps","type":"uint16"}],"outputs":[{"name":"slashed","type":"uint256"},{"name":"returned","type":"uint256"}],"stateMutability":"nonpayable"},
+  {"type":"function","name":"settleJob","inputs":[{"name":"jobId","type":"bytes32"},{"name":"worker","type":"address"},{"name":"grossWei","type":"uint256"},{"name":"poolTaxBps","type":"uint16"}],"outputs":[{"name":"paidWei","type":"uint256"}],"stateMutability":"nonpayable"},
+  {"type":"function","name":"payoutFromReserve","inputs":[{"name":"to","type":"address"},{"name":"weiAmount","type":"uint256"},{"name":"reasonHash","type":"bytes32"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"networkTaxBps","inputs":[],"outputs":[{"name":"","type":"uint16"}],"stateMutability":"view"},
+  {"type":"function","name":"updateNetworkTaxBps","inputs":[{"name":"newBps","type":"uint16"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"insuranceReserveWei","inputs":[],"outputs":[{"name":"","type":"uint256"}],"stateMutability":"view"},
+  {"type":"event","name":"StakeDeposited","inputs":[{"name":"node","type":"address","indexed":true},{"name":"weiAmount","type":"uint256","indexed":false}],"anonymous":false},
+  {"type":"event","name":"StakeWithdrawn","inputs":[{"name":"node","type":"address","indexed":true},{"name":"weiAmount","type":"uint256","indexed":false}],"anonymous":false},
+  {"type":"event","name":"StakeLocked","inputs":[{"name":"node","type":"address","indexed":true},{"name":"jobId","type":"bytes32","indexed":true},{"name":"weiAmount","type":"uint256","indexed":false}],"anonymous":false},
+  {"type":"event","name":"JobSlashed","inputs":[{"name":"jobId","type":"bytes32","indexed":true},{"name":"slashedWei","type":"uint256","indexed":false},{"name":"slashFractionBps","type":"uint16","indexed":false}],"anonymous":false},
+  {"type":"event","name":"JobSettled","inputs":[{"name":"jobId","type":"bytes32","indexed":true},{"name":"worker","type":"address","indexed":true},{"name":"paidWei","type":"uint256","indexed":false},{"name":"networkTaxWei","type":"uint256","indexed":false},{"name":"poolTaxWei","type":"uint256","indexed":false}],"anonymous":false},
+  {"type":"event","name":"ReservePayout","inputs":[{"name":"to","type":"address","indexed":true},{"name":"weiAmount","type":"uint256","indexed":false},{"name":"reasonHash","type":"bytes32","indexed":false}],"anonymous":false}
+]

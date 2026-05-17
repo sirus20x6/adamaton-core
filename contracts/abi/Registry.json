@@ -1,0 +1,14 @@
+[
+  {"type":"function","name":"initialize","inputs":[{"name":"safe","type":"address"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"mintIdentity","inputs":[{"name":"node","type":"address"},{"name":"donationProof","type":"bytes32"}],"outputs":[{"name":"tokenId","type":"uint256"}],"stateMutability":"nonpayable"},
+  {"type":"function","name":"burnIdentity","inputs":[{"name":"tokenId","type":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"nodeOf","inputs":[{"name":"tokenId","type":"uint256"}],"outputs":[{"name":"","type":"address"}],"stateMutability":"view"},
+  {"type":"function","name":"tokenOf","inputs":[{"name":"node","type":"address"}],"outputs":[{"name":"","type":"uint256"}],"stateMutability":"view"},
+  {"type":"function","name":"isMinted","inputs":[{"name":"node","type":"address"}],"outputs":[{"name":"","type":"bool"}],"stateMutability":"view"},
+  {"type":"function","name":"commitmentRootOf","inputs":[{"name":"tokenId","type":"uint256"}],"outputs":[{"name":"","type":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"setCommitmentRoot","inputs":[{"name":"tokenId","type":"uint256"},{"name":"root","type":"bytes32"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"stealthMetaAddressOf","inputs":[{"name":"tokenId","type":"uint256"}],"outputs":[{"name":"","type":"bytes"}],"stateMutability":"view"},
+  {"type":"function","name":"setStealthMetaAddress","inputs":[{"name":"tokenId","type":"uint256"},{"name":"meta","type":"bytes"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"event","name":"IdentityMinted","inputs":[{"name":"node","type":"address","indexed":true},{"name":"tokenId","type":"uint256","indexed":true}],"anonymous":false},
+  {"type":"event","name":"IdentityBurned","inputs":[{"name":"node","type":"address","indexed":true},{"name":"tokenId","type":"uint256","indexed":true}],"anonymous":false}
+]

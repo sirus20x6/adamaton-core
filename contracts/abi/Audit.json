@@ -1,0 +1,12 @@
+[
+  {"type":"function","name":"initialize","inputs":[{"name":"safe","type":"address"},{"name":"ledger","type":"address"},{"name":"federation","type":"address"},{"name":"quorum","type":"uint8"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"postOutcome","inputs":[{"name":"jobId","type":"bytes32"},{"name":"worker","type":"address"},{"name":"similarityBps","type":"uint16"},{"name":"pass","type":"bool"},{"name":"severityBps","type":"int16"},{"name":"verifiers","type":"address[]"},{"name":"verifierSigs","type":"bytes[]"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"challengeOutcome","inputs":[{"name":"jobId","type":"bytes32"},{"name":"proof","type":"bytes"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"finalize","inputs":[{"name":"jobId","type":"bytes32"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"outcomes","inputs":[{"name":"","type":"bytes32"}],"outputs":[{"name":"jobId","type":"bytes32"},{"name":"worker","type":"address"},{"name":"similarityBps","type":"uint16"},{"name":"pass","type":"bool"},{"name":"severityBps","type":"int16"},{"name":"postedAt","type":"uint64"},{"name":"finalizesAt","type":"uint64"}],"stateMutability":"view"},
+  {"type":"function","name":"finalized","inputs":[{"name":"","type":"bytes32"}],"outputs":[{"name":"","type":"bool"}],"stateMutability":"view"},
+  {"type":"function","name":"disputeWindowSeconds","inputs":[],"outputs":[{"name":"","type":"uint64"}],"stateMutability":"view"},
+  {"type":"event","name":"OutcomePosted","inputs":[{"name":"jobId","type":"bytes32","indexed":true},{"name":"worker","type":"address","indexed":true},{"name":"pass","type":"bool","indexed":false},{"name":"similarityBps","type":"uint16","indexed":false}],"anonymous":false},
+  {"type":"event","name":"OutcomeChallenged","inputs":[{"name":"jobId","type":"bytes32","indexed":true},{"name":"challenger","type":"address","indexed":true}],"anonymous":false},
+  {"type":"event","name":"OutcomeFinalized","inputs":[{"name":"jobId","type":"bytes32","indexed":true}],"anonymous":false}
+]
