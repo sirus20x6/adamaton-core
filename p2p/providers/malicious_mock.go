@@ -55,7 +55,7 @@ func NewMaliciousMock(precision types.Precision, fraudRate float64, seed int64) 
 
 // Quote accepts every job at face value (same policy as HonestMock).
 // A real attacker would also accept everything; the lying happens at Run.
-func (p *MaliciousMock) Quote(job types.Job) (types.Money, bool) {
+func (p *MaliciousMock) Quote(job types.Job) (types.Gwei, bool) {
 	return job.Value, true
 }
 

@@ -3,14 +3,19 @@ package types
 
 import "time"
 
-// Money is the internal unit of account: micro-USDC (1e-6 USDC).
-// 1 USDC == 1_000_000 Money. int64 holds up to ~9.2 trillion USDC.
-type Money int64
+// Gwei is the internal unit of account: 10^-9 ETH (one billionth of an ether).
+// 1 ETH == 1_000_000_000 Gwei. int64 holds up to ~9.2 billion ETH, plenty.
+//
+// v0 used "Money" (labelled micro-USDC) here. v1.0 renames to Gwei to reflect
+// the fiat-free, ETH-native accounting model in docs/p2p-plan/v1-eth-foundation.md.
+// Magnitudes are unchanged: callers that previously used Money×10⁻⁶ USDC math now
+// use Gwei×10⁻⁹ ETH math with the same int64 ranges.
+type Gwei int64
 
 const (
-	MicroUSDC Money = 1
-	MilliUSDC Money = 1_000
-	USDC      Money = 1_000_000
+	Gwei1    Gwei = 1
+	MilliETH Gwei = 1_000_000     // 0.001 ETH = 10^6 gwei
+	ETH      Gwei = 1_000_000_000 // 1 ETH    = 10^9 gwei
 )
 
 type NodeID string
@@ -39,7 +44,7 @@ type Job struct {
 	Model     string    // e.g. "BGE-M3"
 	Precision Precision // declared by the worker upon acceptance
 	Payload   []byte    // serialized input
-	Value     Money     // gross price the publisher pays (pre-tax)
+	Value     Gwei      // gross price the publisher pays (pre-tax)
 	OfferedAt time.Time
 	Publisher NodeID
 	Worker    NodeID // set on acceptance
@@ -54,8 +59,8 @@ type JobReceipt struct {
 
 type Stake struct {
 	NodeID    NodeID
-	Available Money           // free, withdrawable
-	Locked    map[JobID]Money // per-job locked amounts
+	Available Gwei           // free, withdrawable
+	Locked    map[JobID]Gwei // per-job locked amounts
 }
 
 type Identity struct {
@@ -66,8 +71,8 @@ type Identity struct {
 
 type Reputation struct {
 	NodeID          NodeID
-	EarnedScore     int64 // grown by passed audits
-	DonatedVerified Money // total verified-donated compute value
+	EarnedScore     int64 // grown by passed audits; signed (negative on heavy slashing)
+	DonatedVerified Gwei  // total verified-donated compute value
 	PoolEndorsement int64 // additional rep from current pool (revocable)
 }
 
@@ -89,8 +94,8 @@ type Pool struct {
 	Operator    NodeID
 	Members     []NodeID
 	KYCRequired bool
-	TotalStake  Money
-	Volume      Money // 30-day rolling (v0: unbounded counter)
+	TotalStake  Gwei
+	Volume      Gwei // 30-day rolling (v0: unbounded counter)
 }
 
 type TelemetryEvent struct {

@@ -117,7 +117,7 @@ func (p *BGEHonest) IsRealBackend() bool {
 
 // Quote accepts every job at face value, same policy as the mocks.
 // Pricing policy belongs to higher-level code.
-func (p *BGEHonest) Quote(job types.Job) (types.Money, bool) {
+func (p *BGEHonest) Quote(job types.Job) (types.Gwei, bool) {
 	return job.Value, true
 }
 

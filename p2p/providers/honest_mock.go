@@ -42,7 +42,7 @@ func NewHonestMock(precision types.Precision) *HonestMock {
 // eventually filter on category, model, and price floor, but the
 // foundation layer is intentionally permissive — pricing policy is a
 // concern of higher-level code.
-func (p *HonestMock) Quote(job types.Job) (types.Money, bool) {
+func (p *HonestMock) Quote(job types.Job) (types.Gwei, bool) {
 	return job.Value, true
 }
 

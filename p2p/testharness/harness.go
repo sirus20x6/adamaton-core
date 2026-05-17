@@ -38,7 +38,7 @@ type HarnessOptions struct {
 	// InitialBalances pre-funds the named nodes with the given stake. The
 	// map is iterated once during NewHarness; subsequent changes have no
 	// effect.
-	InitialBalances map[types.NodeID]types.Money
+	InitialBalances map[types.NodeID]types.Gwei
 }
 
 // NewHarness wires up a fresh harness with stub engines, the provided
@@ -68,7 +68,7 @@ func NewHarness(opts HarnessOptions) *Harness {
 
 // FundNode is a thin wrapper around Ledger.DepositStake that panics on error;
 // tests use it to top up balances without bothering with the return value.
-func (h *Harness) FundNode(node types.NodeID, amount types.Money) {
+func (h *Harness) FundNode(node types.NodeID, amount types.Gwei) {
 	if err := h.Ledger.DepositStake(node, amount); err != nil {
 		panic("testharness: FundNode: " + err.Error())
 	}

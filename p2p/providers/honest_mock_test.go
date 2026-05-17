@@ -18,7 +18,7 @@ func makeEmbeddingJob(id string, payload []byte) types.Job {
 		Model:     "BGE-M3",
 		Precision: types.PrecisionFP32,
 		Payload:   payload,
-		Value:     1 * types.USDC,
+		Value:     1 * types.ETH,
 		OfferedAt: time.Now(),
 		Publisher: types.NodeID("publisher"),
 		Worker:    types.NodeID("worker-honest"),

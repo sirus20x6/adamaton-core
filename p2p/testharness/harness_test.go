@@ -13,7 +13,7 @@ import (
 // every job and returns a receipt with the payload echoed as the output.
 type inlineMockProvider struct{}
 
-func (inlineMockProvider) Quote(job types.Job) (types.Money, bool) { return job.Value, true }
+func (inlineMockProvider) Quote(job types.Job) (types.Gwei, bool) { return job.Value, true }
 
 func (inlineMockProvider) Run(job types.Job) (types.JobReceipt, error) {
 	if job.ID == "" {
@@ -32,8 +32,8 @@ func TestNewHarness_BasicWiring(t *testing.T) {
 	h := NewHarness(HarnessOptions{
 		Provider:      inlineMockProvider{},
 		PassByDefault: true,
-		InitialBalances: map[types.NodeID]types.Money{
-			"worker-1": 100 * types.USDC,
+		InitialBalances: map[types.NodeID]types.Gwei{
+			"worker-1": 100 * types.ETH,
 		},
 	})
 	if h.Ledger == nil || h.Audit == nil || h.Federation == nil {
@@ -46,8 +46,8 @@ func TestNewHarness_BasicWiring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetStake: %v", err)
 	}
-	if st.Available != 100*types.USDC {
-		t.Fatalf("Available: got %d, want %d", st.Available, 100*types.USDC)
+	if st.Available != 100*types.ETH {
+		t.Fatalf("Available: got %d, want %d", st.Available, 100*types.ETH)
 	}
 	if !h.Audit.PassByDefault {
 		t.Fatalf("PassByDefault not propagated")
@@ -56,10 +56,10 @@ func TestNewHarness_BasicWiring(t *testing.T) {
 
 func TestHarness_FundNodeAndCreatePool(t *testing.T) {
 	h := NewHarness(HarnessOptions{Provider: inlineMockProvider{}})
-	h.FundNode("worker-2", 50*types.USDC)
+	h.FundNode("worker-2", 50*types.ETH)
 	st, _ := h.Ledger.GetStake("worker-2")
-	if st.Available != 50*types.USDC {
-		t.Fatalf("FundNode Available: got %d, want %d", st.Available, 50*types.USDC)
+	if st.Available != 50*types.ETH {
+		t.Fatalf("FundNode Available: got %d, want %d", st.Available, 50*types.ETH)
 	}
 
 	poolID := h.CreatePool("operator-1", 0.005)

@@ -17,7 +17,7 @@ import (
 type settleCall struct {
 	jobID          types.JobID
 	worker         types.NodeID
-	value          types.Money
+	value          types.Gwei
 	networkTaxRate float64
 	poolTaxRate    float64
 }
@@ -43,48 +43,48 @@ type fakeLedger struct {
 
 	// What ReleaseFromJob returns for `slashed` (so we can assert
 	// Outcome.Slashed without computing inside the stub).
-	releaseSlashedFor func(slashFraction float64) types.Money
+	releaseSlashedFor func(slashFraction float64) types.Gwei
 
 	// What SettleJob returns for `paid`.
-	settlePaid types.Money
+	settlePaid types.Gwei
 
-	locks     map[types.JobID]types.Money
-	reserve   types.Money
+	locks     map[types.JobID]types.Gwei
+	reserve   types.Gwei
 	settles   []settleCall
 	releases  []releaseCall
 	lockCalls []struct {
 		node   types.NodeID
 		jobID  types.JobID
-		amount types.Money
+		amount types.Gwei
 	}
 }
 
 func newFakeLedger() *fakeLedger {
 	return &fakeLedger{
 		netTax: 0.01, // 1% network tax
-		locks:  map[types.JobID]types.Money{},
-		releaseSlashedFor: func(sf float64) types.Money {
+		locks:  map[types.JobID]types.Gwei{},
+		releaseSlashedFor: func(sf float64) types.Gwei {
 			// Default: pretend the lock was 10x value=10 USDC → 100 USDC,
 			// and slash that fraction.
-			return types.Money(float64(100*types.USDC) * sf)
+			return types.Gwei(float64(100*types.ETH) * sf)
 		},
-		settlePaid: 99 * types.MicroUSDC * 10_000, // arbitrary positive default
+		settlePaid: 99 * types.Gwei1 * 10_000, // arbitrary positive default
 	}
 }
 
-func (f *fakeLedger) DepositStake(types.NodeID, types.Money) error  { return nil }
-func (f *fakeLedger) WithdrawStake(types.NodeID, types.Money) error { return nil }
+func (f *fakeLedger) DepositStake(types.NodeID, types.Gwei) error  { return nil }
+func (f *fakeLedger) WithdrawStake(types.NodeID, types.Gwei) error { return nil }
 func (f *fakeLedger) GetStake(types.NodeID) (types.Stake, error) {
 	return types.Stake{}, nil
 }
 
-func (f *fakeLedger) LockForJob(node types.NodeID, jobID types.JobID, amount types.Money) error {
+func (f *fakeLedger) LockForJob(node types.NodeID, jobID types.JobID, amount types.Gwei) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lockCalls = append(f.lockCalls, struct {
 		node   types.NodeID
 		jobID  types.JobID
-		amount types.Money
+		amount types.Gwei
 	}{node, jobID, amount})
 	if f.lockErr != nil {
 		return f.lockErr
@@ -93,7 +93,7 @@ func (f *fakeLedger) LockForJob(node types.NodeID, jobID types.JobID, amount typ
 	return nil
 }
 
-func (f *fakeLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (slashed, returned types.Money, err error) {
+func (f *fakeLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (slashed, returned types.Gwei, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.releases = append(f.releases, releaseCall{jobID: jobID, slashFraction: slashFraction})
@@ -111,8 +111,8 @@ func (f *fakeLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (s
 	return slashed, returned, nil
 }
 
-func (f *fakeLedger) SettleJob(jobID types.JobID, worker types.NodeID, value types.Money,
-	networkTaxRate, poolTaxRate float64) (paid types.Money, err error) {
+func (f *fakeLedger) SettleJob(jobID types.JobID, worker types.NodeID, value types.Gwei,
+	networkTaxRate, poolTaxRate float64) (paid types.Gwei, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.settles = append(f.settles, settleCall{
@@ -128,10 +128,10 @@ func (f *fakeLedger) SettleJob(jobID types.JobID, worker types.NodeID, value typ
 	return f.settlePaid, nil
 }
 
-func (f *fakeLedger) NetworkTaxRate() float64                                   { return f.netTax }
-func (f *fakeLedger) UpdateNetworkTaxRate(newRate float64) error                { f.netTax = newRate; return nil }
-func (f *fakeLedger) InsuranceReserve() types.Money                             { return f.reserve }
-func (f *fakeLedger) PayoutFromReserve(types.NodeID, types.Money, string) error { return nil }
+func (f *fakeLedger) NetworkTaxRate() float64                                  { return f.netTax }
+func (f *fakeLedger) UpdateNetworkTaxRate(newRate float64) error               { f.netTax = newRate; return nil }
+func (f *fakeLedger) InsuranceReserve() types.Gwei                             { return f.reserve }
+func (f *fakeLedger) PayoutFromReserve(types.NodeID, types.Gwei, string) error { return nil }
 
 var _ iface.LedgerEngine = (*fakeLedger)(nil)
 
@@ -196,6 +196,7 @@ func (a *fakeAudit) ReportDetectedFraud(types.AuditOutcome) {
 
 func (a *fakeAudit) RegisterVerifier(types.NodeID, int64, types.PoolID) error { return nil }
 func (a *fakeAudit) SetReferenceComputer(iface.ReferenceComputer)             {}
+func (a *fakeAudit) SetOnchainPoster(iface.OnchainPoster)                     {}
 
 var _ iface.AuditEngine = (*fakeAudit)(nil)
 
@@ -211,7 +212,7 @@ type fakeFederation struct {
 	emitted         []types.TelemetryEvent
 	recordedSettles []struct {
 		pool  types.PoolID
-		value types.Money
+		value types.Gwei
 	}
 	onAuditCalled int
 }
@@ -245,7 +246,7 @@ func (f *fakeFederation) PoolTaxRate(pool types.PoolID) float64 {
 func (f *fakeFederation) GetReputation(types.NodeID) (types.Reputation, error) {
 	return types.Reputation{}, nil
 }
-func (f *fakeFederation) AddDonationCredit(types.NodeID, types.Money) error { return nil }
+func (f *fakeFederation) AddDonationCredit(types.NodeID, types.Gwei) error { return nil }
 func (f *fakeFederation) OnAuditOutcome(types.AuditOutcome) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -262,12 +263,12 @@ func (f *fakeFederation) EffectiveReputationCap(types.NodeID) int64 {
 func (f *fakeFederation) SetPoolEndorsement(types.PoolID, types.NodeID, int64) error { return nil }
 func (f *fakeFederation) RevokePoolEndorsement(types.NodeID) error                   { return nil }
 
-func (f *fakeFederation) RecordSettlement(pool types.PoolID, value types.Money) error {
+func (f *fakeFederation) RecordSettlement(pool types.PoolID, value types.Gwei) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.recordedSettles = append(f.recordedSettles, struct {
 		pool  types.PoolID
-		value types.Money
+		value types.Gwei
 	}{pool, value})
 	return nil
 }
@@ -288,6 +289,17 @@ func (f *fakeFederation) DrainEvents() []types.TelemetryEvent {
 	return out
 }
 
+func (f *fakeFederation) SetPerClientCredit(types.NodeID, types.Gwei, types.Gwei) error {
+	return nil
+}
+func (f *fakeFederation) ConsumeCredit(types.NodeID, types.NodeID, types.Gwei) (bool, error) {
+	return false, nil
+}
+func (f *fakeFederation) RepayCredit(types.NodeID, types.NodeID, types.Gwei) error { return nil }
+func (f *fakeFederation) OutstandingDebt(types.NodeID, types.NodeID) (types.Gwei, error) {
+	return 0, nil
+}
+
 var _ iface.FederationEngine = (*fakeFederation)(nil)
 
 // ---------- Provider stub ----------
@@ -298,7 +310,7 @@ type fakeProvider struct {
 	runCalls int
 }
 
-func (p *fakeProvider) Quote(job types.Job) (types.Money, bool) {
+func (p *fakeProvider) Quote(job types.Job) (types.Gwei, bool) {
 	return job.Value, true
 }
 
@@ -335,7 +347,7 @@ func newTestOrchestrator(t *testing.T) (*Orchestrator, *fakeLedger, *fakeAudit, 
 	return o, l, a, f, p
 }
 
-func makeJob(id types.JobID, value types.Money) types.Job {
+func makeJob(id types.JobID, value types.Gwei) types.Job {
 	return types.Job{
 		ID:        id,
 		Category:  types.JobEmbedding,
@@ -367,7 +379,7 @@ func TestSubmit_HappyPath(t *testing.T) {
 	a.pass = true
 	a.severity = 0
 
-	job := makeJob("job-happy", 10*types.USDC)
+	job := makeJob("job-happy", 10*types.ETH)
 	out, err := o.Submit(job)
 	if err != nil {
 		t.Fatalf("Submit returned error: %v", err)
@@ -408,7 +420,7 @@ func TestSubmit_HappyPath(t *testing.T) {
 	if len(l.lockCalls) != 1 {
 		t.Fatalf("expected 1 LockForJob call, got %d", len(l.lockCalls))
 	}
-	if got, want := l.lockCalls[0].amount, types.Money(10*10*types.USDC); got != want {
+	if got, want := l.lockCalls[0].amount, types.Gwei(10*10*types.ETH); got != want {
 		t.Errorf("LockForJob amount: want %d got %d", want, got)
 	}
 	if f.onAuditCalled != 1 {
@@ -429,7 +441,7 @@ func TestSubmit_AuditFailFullSlash(t *testing.T) {
 	a.pass = false
 	a.severity = 1.0
 
-	job := makeJob("job-full-slash", 10*types.USDC)
+	job := makeJob("job-full-slash", 10*types.ETH)
 	out, err := o.Submit(job)
 	if err != nil {
 		t.Fatalf("Submit returned error: %v", err)
@@ -472,7 +484,7 @@ func TestSubmit_AuditFailPartialSlash(t *testing.T) {
 	a.pass = false
 	a.severity = 0.5
 
-	job := makeJob("job-partial", 10*types.USDC)
+	job := makeJob("job-partial", 10*types.ETH)
 	out, err := o.Submit(job)
 	if err != nil {
 		t.Fatalf("Submit returned error: %v", err)
@@ -489,7 +501,7 @@ func TestSubmit_HighValueForcesAudit(t *testing.T) {
 	a.pass = true
 	a.severity = 0
 
-	job := makeJob("job-high-val", 200*types.USDC) // > 100 USDC threshold
+	job := makeJob("job-high-val", 200*types.ETH) // > 100 USDC threshold
 	_, err := o.Submit(job)
 	if err != nil {
 		t.Fatalf("Submit returned error: %v", err)
@@ -508,7 +520,7 @@ func TestSubmit_ReputationCapInsufficient(t *testing.T) {
 	// Federation reports rep cap of 5 score-units. Job worth 50 USDC needs cap >= 50.
 	o.Federation.(*fakeFederation).repCap = 5
 
-	job := makeJob("job-low-rep", 50*types.USDC)
+	job := makeJob("job-low-rep", 50*types.ETH)
 	_, err := o.Submit(job)
 	if err == nil {
 		t.Fatalf("expected reputation cap error, got nil")
@@ -530,7 +542,7 @@ func TestSubmit_LockForJobErrorPropagates(t *testing.T) {
 	lockErr := errors.New("insufficient stake")
 	l.lockErr = lockErr
 
-	job := makeJob("job-no-stake", 10*types.USDC)
+	job := makeJob("job-no-stake", 10*types.ETH)
 	_, err := o.Submit(job)
 	if err == nil {
 		t.Fatalf("expected lock error, got nil")
@@ -552,7 +564,7 @@ func TestSubmit_ProviderRunErrorReleasesLock(t *testing.T) {
 	runErr := errors.New("worker disconnected")
 	p.runErr = runErr
 
-	job := makeJob("job-disconnect", 10*types.USDC)
+	job := makeJob("job-disconnect", 10*types.ETH)
 	_, err := o.Submit(job)
 	if err == nil {
 		t.Fatalf("expected run error, got nil")
@@ -578,7 +590,7 @@ func TestSubmit_TelemetrySequence(t *testing.T) {
 	a.pass = true
 	a.severity = 0
 
-	job := makeJob("job-telemetry", 10*types.USDC)
+	job := makeJob("job-telemetry", 10*types.ETH)
 	if _, err := o.Submit(job); err != nil {
 		t.Fatalf("Submit returned error: %v", err)
 	}

@@ -27,7 +27,7 @@ import (
 // stubLockedAmount tracks one locked stake commitment per (job, node) pair.
 type stubLockedAmount struct {
 	Node   types.NodeID
-	Amount types.Money
+	Amount types.Gwei
 }
 
 // StubLedger is an in-memory iface.LedgerEngine implementation suitable for
@@ -35,23 +35,23 @@ type stubLockedAmount struct {
 // orchestrator submissions can safely run in parallel.
 type StubLedger struct {
 	mu               sync.RWMutex
-	available        map[types.NodeID]types.Money
+	available        map[types.NodeID]types.Gwei
 	locked           map[types.JobID]stubLockedAmount
-	insuranceReserve types.Money
+	insuranceReserve types.Gwei
 	networkTaxRate   float64
 }
 
 // NewStubLedger constructs a StubLedger with a default 1% network tax.
 func NewStubLedger() *StubLedger {
 	return &StubLedger{
-		available:      make(map[types.NodeID]types.Money),
+		available:      make(map[types.NodeID]types.Gwei),
 		locked:         make(map[types.JobID]stubLockedAmount),
 		networkTaxRate: 0.01,
 	}
 }
 
 // DepositStake credits node's available balance.
-func (s *StubLedger) DepositStake(node types.NodeID, amount types.Money) error {
+func (s *StubLedger) DepositStake(node types.NodeID, amount types.Gwei) error {
 	if amount <= 0 {
 		return fmt.Errorf("stub ledger: deposit must be positive, got %d", amount)
 	}
@@ -62,7 +62,7 @@ func (s *StubLedger) DepositStake(node types.NodeID, amount types.Money) error {
 }
 
 // WithdrawStake debits node's available balance.
-func (s *StubLedger) WithdrawStake(node types.NodeID, amount types.Money) error {
+func (s *StubLedger) WithdrawStake(node types.NodeID, amount types.Gwei) error {
 	if amount <= 0 {
 		return fmt.Errorf("stub ledger: withdraw must be positive, got %d", amount)
 	}
@@ -84,7 +84,7 @@ func (s *StubLedger) GetStake(node types.NodeID) (types.Stake, error) {
 	out := types.Stake{
 		NodeID:    node,
 		Available: s.available[node],
-		Locked:    make(map[types.JobID]types.Money),
+		Locked:    make(map[types.JobID]types.Gwei),
 	}
 	for jobID, la := range s.locked {
 		if la.Node == node {
@@ -96,7 +96,7 @@ func (s *StubLedger) GetStake(node types.NodeID) (types.Stake, error) {
 
 // LockForJob transfers amount from available -> locked-per-job. Errors if
 // the job is already locked or available is insufficient.
-func (s *StubLedger) LockForJob(node types.NodeID, jobID types.JobID, amount types.Money) error {
+func (s *StubLedger) LockForJob(node types.NodeID, jobID types.JobID, amount types.Gwei) error {
 	if amount <= 0 {
 		return fmt.Errorf("stub ledger: lock amount must be positive, got %d", amount)
 	}
@@ -118,7 +118,7 @@ func (s *StubLedger) LockForJob(node types.NodeID, jobID types.JobID, amount typ
 // how much goes to the insurance reserve vs. back to the worker's available.
 // The split is computed so the two parts sum exactly to the original lock
 // (no dust drift from rounding).
-func (s *StubLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (types.Money, types.Money, error) {
+func (s *StubLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (types.Gwei, types.Gwei, error) {
 	if slashFraction < 0 || slashFraction > 1 {
 		return 0, 0, fmt.Errorf("stub ledger: slashFraction %f out of [0,1]", slashFraction)
 	}
@@ -128,7 +128,7 @@ func (s *StubLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (t
 	if !exists {
 		return 0, 0, fmt.Errorf("stub ledger: no lock for job %s", jobID)
 	}
-	slashed := types.Money(math.Round(float64(la.Amount) * slashFraction))
+	slashed := types.Gwei(math.Round(float64(la.Amount) * slashFraction))
 	if slashed > la.Amount {
 		slashed = la.Amount
 	}
@@ -141,8 +141,8 @@ func (s *StubLedger) ReleaseFromJob(jobID types.JobID, slashFraction float64) (t
 
 // SettleJob splits value across network tax, pool tax, and worker pay.
 // Tax shares flow into the insurance reserve. Returns the worker's payout.
-func (s *StubLedger) SettleJob(jobID types.JobID, worker types.NodeID, value types.Money,
-	networkTaxRate, poolTaxRate float64) (types.Money, error) {
+func (s *StubLedger) SettleJob(jobID types.JobID, worker types.NodeID, value types.Gwei,
+	networkTaxRate, poolTaxRate float64) (types.Gwei, error) {
 	if value <= 0 {
 		return 0, fmt.Errorf("stub ledger: settle value must be positive, got %d", value)
 	}
@@ -152,8 +152,8 @@ func (s *StubLedger) SettleJob(jobID types.JobID, worker types.NodeID, value typ
 	if poolTaxRate < 0 || poolTaxRate > 0.5 {
 		return 0, fmt.Errorf("stub ledger: poolTaxRate %f out of [0,0.5]", poolTaxRate)
 	}
-	networkTax := types.Money(math.Round(float64(value) * networkTaxRate))
-	poolTax := types.Money(math.Round(float64(value) * poolTaxRate))
+	networkTax := types.Gwei(math.Round(float64(value) * networkTaxRate))
+	poolTax := types.Gwei(math.Round(float64(value) * poolTaxRate))
 	paid := value - networkTax - poolTax
 	if paid <= 0 {
 		return 0, fmt.Errorf("stub ledger: settle paid amount non-positive after tax (value=%d, net=%d, pool=%d)",
@@ -188,7 +188,7 @@ func (s *StubLedger) UpdateNetworkTaxRate(newRate float64) error {
 }
 
 // InsuranceReserve returns the current reserve balance.
-func (s *StubLedger) InsuranceReserve() types.Money {
+func (s *StubLedger) InsuranceReserve() types.Gwei {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.insuranceReserve
@@ -196,7 +196,7 @@ func (s *StubLedger) InsuranceReserve() types.Money {
 
 // PayoutFromReserve debits the reserve and credits the recipient.
 // reason is captured only for log/audit clarity (not stored in v0 stub).
-func (s *StubLedger) PayoutFromReserve(to types.NodeID, amount types.Money, reason string) error {
+func (s *StubLedger) PayoutFromReserve(to types.NodeID, amount types.Gwei, reason string) error {
 	if amount <= 0 {
 		return fmt.Errorf("stub ledger: payout amount must be positive, got %d", amount)
 	}
@@ -236,6 +236,7 @@ type StubAudit struct {
 	AuditRate float64
 
 	referenceComputer iface.ReferenceComputer
+	onchainPoster     iface.OnchainPoster
 
 	// verifiers tracks RegisterVerifier calls. Not consulted by the stub
 	// itself, but exposed for tests that want to assert registration.
@@ -324,6 +325,14 @@ func (s *StubAudit) SetReferenceComputer(rc iface.ReferenceComputer) {
 	s.referenceComputer = rc
 }
 
+// SetOnchainPoster stores poster for tests that inspect what the orchestrator
+// would do at on-chain post time. The stub doesn't invoke it.
+func (s *StubAudit) SetOnchainPoster(poster iface.OnchainPoster) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onchainPoster = poster
+}
+
 // FraudCount returns the number of ReportDetectedFraud calls observed. Test-
 // only helper, not part of the iface.AuditEngine contract.
 func (s *StubAudit) FraudCount() int {
@@ -400,19 +409,37 @@ type StubFederation struct {
 	reputations  map[types.NodeID]*types.Reputation
 	events       []types.TelemetryEvent
 
+	// Credit-line bookkeeping (v1.0).
+	creditPolicy        map[types.NodeID]stubCreditPolicy // per creditor
+	outstandingExposure map[types.NodeID]types.Gwei       // creditor → total outstanding
+	debt                map[stubDebtKey]types.Gwei        // (creditor, debtor) → outstanding
+
 	// poolCounter monotonically increases across RegisterPool calls so
 	// PoolIDs are stable in tests even when wall clock resolution would
 	// alias.
 	poolCounter int64
 }
 
+type stubCreditPolicy struct {
+	PerNodeMax    types.Gwei
+	TotalExposure types.Gwei
+}
+
+type stubDebtKey struct {
+	Creditor types.NodeID
+	Debtor   types.NodeID
+}
+
 // NewStubFederation returns an empty StubFederation.
 func NewStubFederation() *StubFederation {
 	return &StubFederation{
-		pools:        make(map[types.PoolID]*types.Pool),
-		nodePool:     make(map[types.NodeID]types.PoolID),
-		endorsements: make(map[types.NodeID]int64),
-		reputations:  make(map[types.NodeID]*types.Reputation),
+		pools:               make(map[types.PoolID]*types.Pool),
+		nodePool:            make(map[types.NodeID]types.PoolID),
+		endorsements:        make(map[types.NodeID]int64),
+		reputations:         make(map[types.NodeID]*types.Reputation),
+		creditPolicy:        make(map[types.NodeID]stubCreditPolicy),
+		outstandingExposure: make(map[types.NodeID]types.Gwei),
+		debt:                make(map[stubDebtKey]types.Gwei),
 	}
 }
 
@@ -526,7 +553,7 @@ func (s *StubFederation) GetReputation(node types.NodeID) (types.Reputation, err
 }
 
 // AddDonationCredit grows node's DonatedVerified balance.
-func (s *StubFederation) AddDonationCredit(node types.NodeID, verifiedValue types.Money) error {
+func (s *StubFederation) AddDonationCredit(node types.NodeID, verifiedValue types.Gwei) error {
 	if verifiedValue < 0 {
 		return fmt.Errorf("stub federation: donation credit must be non-negative, got %d", verifiedValue)
 	}
@@ -604,7 +631,7 @@ func (s *StubFederation) EffectiveReputationCap(node types.NodeID) int64 {
 	// verified bound is "max ceiling", not a floor; v0 stub allows ceiling
 	// = +inf when no donation credit exists).
 	if hasRep && rep.DonatedVerified > 0 {
-		donatedAsScore := int64(rep.DonatedVerified / types.USDC)
+		donatedAsScore := int64(rep.DonatedVerified / types.ETH)
 		if donatedAsScore < cap {
 			cap = donatedAsScore
 		}
@@ -643,7 +670,7 @@ func (s *StubFederation) RevokePoolEndorsement(node types.NodeID) error {
 
 // RecordSettlement bumps the pool's volume counter. The stub does not auto-
 // recompute tier; Part 4 owns that logic.
-func (s *StubFederation) RecordSettlement(pool types.PoolID, value types.Money) error {
+func (s *StubFederation) RecordSettlement(pool types.PoolID, value types.Gwei) error {
 	if value < 0 {
 		return fmt.Errorf("stub federation: settlement value must be non-negative, got %d", value)
 	}
@@ -686,4 +713,72 @@ func (s *StubFederation) repForLocked(node types.NodeID) *types.Reputation {
 	r := &types.Reputation{NodeID: node}
 	s.reputations[node] = r
 	return r
+}
+
+// SetPerClientCredit records the credit policy for a publisher.
+func (s *StubFederation) SetPerClientCredit(client types.NodeID, perNodeMax types.Gwei, totalExposure types.Gwei) error {
+	if perNodeMax < 0 || totalExposure < 0 {
+		return fmt.Errorf("stub federation: credit policy must be non-negative (perNodeMax=%d, totalExposure=%d)", perNodeMax, totalExposure)
+	}
+	if perNodeMax > totalExposure {
+		return fmt.Errorf("stub federation: perNodeMax %d exceeds totalExposure %d", perNodeMax, totalExposure)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.creditPolicy[client] = stubCreditPolicy{PerNodeMax: perNodeMax, TotalExposure: totalExposure}
+	return nil
+}
+
+// ConsumeCredit attempts to draw amount from creditor on debtor's behalf.
+// Returns (false, nil) if the request would exceed either cap; (true, nil)
+// on success.
+func (s *StubFederation) ConsumeCredit(creditor, debtor types.NodeID, amount types.Gwei) (bool, error) {
+	if amount <= 0 {
+		return false, fmt.Errorf("stub federation: consume amount must be positive, got %d", amount)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pol, ok := s.creditPolicy[creditor]
+	if !ok {
+		// No policy means zero credit available.
+		return false, nil
+	}
+	key := stubDebtKey{Creditor: creditor, Debtor: debtor}
+	if s.debt[key]+amount > pol.PerNodeMax {
+		return false, nil
+	}
+	if s.outstandingExposure[creditor]+amount > pol.TotalExposure {
+		return false, nil
+	}
+	s.debt[key] += amount
+	s.outstandingExposure[creditor] += amount
+	return true, nil
+}
+
+// RepayCredit reduces the outstanding debt for (creditor, debtor) by amount.
+// Repaying more than the outstanding balance is an error.
+func (s *StubFederation) RepayCredit(creditor, debtor types.NodeID, amount types.Gwei) error {
+	if amount <= 0 {
+		return fmt.Errorf("stub federation: repay amount must be positive, got %d", amount)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := stubDebtKey{Creditor: creditor, Debtor: debtor}
+	cur := s.debt[key]
+	if amount > cur {
+		return fmt.Errorf("stub federation: repay %d exceeds outstanding debt %d for (%s -> %s)", amount, cur, creditor, debtor)
+	}
+	s.debt[key] = cur - amount
+	if s.debt[key] == 0 {
+		delete(s.debt, key)
+	}
+	s.outstandingExposure[creditor] -= amount
+	return nil
+}
+
+// OutstandingDebt returns the current debtor-owes-creditor balance, or 0.
+func (s *StubFederation) OutstandingDebt(creditor, debtor types.NodeID) (types.Gwei, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.debt[stubDebtKey{Creditor: creditor, Debtor: debtor}], nil
 }

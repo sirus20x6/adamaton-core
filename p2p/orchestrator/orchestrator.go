@@ -39,7 +39,7 @@ type OrchestratorConfig struct {
 	// HighValueAuditThreshold: jobs with Value >= this trigger ForceAudit
 	// rather than probabilistic SubmitJobForAudit. Per the design,
 	// high-value jobs should be ~100% audited.
-	HighValueAuditThreshold types.Money
+	HighValueAuditThreshold types.Gwei
 }
 
 // defaultStakeMultiplier is used when a job category isn't present in
@@ -56,7 +56,7 @@ func DefaultConfig() OrchestratorConfig {
 			types.JobEmbedding: 10.0,
 			types.JobRerank:    10.0,
 		},
-		HighValueAuditThreshold: 100 * types.USDC,
+		HighValueAuditThreshold: 100 * types.ETH,
 	}
 }
 
@@ -81,8 +81,8 @@ type Outcome struct {
 	Receipt       *types.JobReceipt
 	Audit         *types.AuditOutcome
 	SlashFraction float64
-	PaidToWorker  types.Money
-	Slashed       types.Money
+	PaidToWorker  types.Gwei
+	Slashed       types.Gwei
 	Error         error
 }
 
@@ -125,7 +125,7 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 	// Step 3: Check reputation cap. Worker must have rep cap (in
 	// USDC-denominated score units) >= job.Value-in-USDC. Per
 	// 01-contracts.md, rep score is roughly USDC-denominated.
-	jobValueUSDC := int64(job.Value / types.USDC)
+	jobValueUSDC := int64(job.Value / types.ETH)
 	repCap := o.Federation.EffectiveReputationCap(job.Worker)
 	if repCap < jobValueUSDC {
 		err := fmt.Errorf("orchestrator: %s: %w (cap=%d, need=%d)",
@@ -147,7 +147,7 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 		slog.Warn("no stake multiplier for category, using default 10x", "category", job.Category)
 		mult = defaultStakeMultiplier
 	}
-	lockAmount := types.Money(float64(job.Value) * mult)
+	lockAmount := types.Gwei(float64(job.Value) * mult)
 	if err := o.Ledger.LockForJob(job.Worker, job.ID, lockAmount); err != nil {
 		wrapped := fmt.Errorf("orchestrator: %s: %w", "lock_stake", err)
 		outcome.Error = wrapped
