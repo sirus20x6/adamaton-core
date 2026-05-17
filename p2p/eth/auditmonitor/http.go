@@ -3,8 +3,6 @@ package auditmonitor
 import (
 	"encoding/json"
 	"net/http"
-
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 // RegisterRoutes wires the Monitor's HTTP surfaces onto mux:
@@ -16,44 +14,8 @@ import (
 //
 // Caller may further wrap the mux for auth / TLS / etc.
 func (m *Monitor) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/health", m.handleHealth)
+	m.base.RegisterMetricsAndHealth(mux, m.healthExtras)
 	mux.HandleFunc("/outcomes", m.handleOutcomes)
-	mux.Handle("/metrics", promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{}))
-}
-
-func (m *Monitor) handleHealth(w http.ResponseWriter, r *http.Request) {
-	m.mu.RLock()
-	reachable := m.rpcReachable
-	lastChecked := m.rpcCheckedAt
-	lastEvent := m.lastEventAt
-	m.mu.RUnlock()
-
-	status := http.StatusOK
-	if !reachable {
-		status = http.StatusServiceUnavailable
-	}
-
-	body := struct {
-		Status        string `json:"status"`
-		RPCReachable  bool   `json:"rpc_reachable"`
-		RPCCheckedAt  string `json:"rpc_checked_at,omitempty"`
-		LastEventAt   string `json:"last_event_at,omitempty"`
-		OutcomesCount int    `json:"outcomes_count"`
-	}{
-		Status:        statusWord(reachable),
-		RPCReachable:  reachable,
-		OutcomesCount: m.outcomeCount(),
-	}
-	if !lastChecked.IsZero() {
-		body.RPCCheckedAt = lastChecked.UTC().Format("2006-01-02T15:04:05Z")
-	}
-	if !lastEvent.IsZero() {
-		body.LastEventAt = lastEvent.UTC().Format("2006-01-02T15:04:05Z")
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }
 
 func (m *Monitor) handleOutcomes(w http.ResponseWriter, r *http.Request) {
@@ -62,15 +24,10 @@ func (m *Monitor) handleOutcomes(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(outcomes)
 }
 
-func (m *Monitor) outcomeCount() int {
+// healthExtras returns auditmonitor-specific fields merged into the
+// base's /health JSON body.
+func (m *Monitor) healthExtras() map[string]any {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return len(m.outcomes)
-}
-
-func statusWord(ok bool) string {
-	if ok {
-		return "ok"
-	}
-	return "degraded"
+	return map[string]any{"outcomes_count": len(m.outcomes)}
 }
