@@ -3,7 +3,6 @@ package ledgermonitor
 import (
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/sirus20x6/adamaton-core/p2p/eth"
 	"github.com/sirus20x6/adamaton-core/p2p/eth/abigen"
+	"github.com/sirus20x6/adamaton-core/p2p/eth/eventindexer"
 )
 
 // Reference: the abigen event structs this monitor consumes (see
@@ -130,47 +130,40 @@ type Snapshot struct {
 // Construct via New; call Start once with a ctx; call Stop on shutdown.
 // Errors() returns a channel of async subscription errors that the
 // caller must drain.
+//
+// Lifecycle, RPC health-check, and subscription goroutine plumbing are
+// delegated to eventindexer.Base; this Monitor owns only the domain
+// state (per-node stake aggregates, per-jobId lifecycle entries) and
+// the Ledger-specific Prometheus counters.
 type Monitor struct {
-	client *eth.Client
+	base *eventindexer.Base
 
-	// Prometheus
-	registry         *prometheus.Registry
-	stakeDeposited   prometheus.Counter
-	stakeWithdrawn   prometheus.Counter
-	jobsSettled      prometheus.Counter
-	jobsSlashed      prometheus.Counter
-	jobsLocked       prometheus.Counter
-	secondsSinceLast prometheus.GaugeFunc
+	// Prometheus — domain counters only. The base owns the "seconds
+	// since last event" gauge and the registry itself.
+	stakeDeposited prometheus.Counter
+	stakeWithdrawn prometheus.Counter
+	jobsSettled    prometheus.Counter
+	jobsSlashed    prometheus.Counter
+	jobsLocked     prometheus.Counter
 
 	// State
-	mu           sync.RWMutex
-	stakes       map[string]*StakeSnapshot
-	jobs         map[string]*JobLifecycle
-	lastEventAt  time.Time
-	startedAt    time.Time
-	rpcReachable bool
-	rpcCheckedAt time.Time
-
-	// Subscription lifecycle
-	startMu  sync.Mutex
-	started  bool
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
-	errors   chan error
-	stopOnce sync.Once
+	mu     sync.RWMutex
+	stakes map[string]*StakeSnapshot
+	jobs   map[string]*JobLifecycle
 }
 
 // New constructs a Monitor bound to client. The constructor never
 // touches the network; it is safe to call before the chain is up.
 func New(client *eth.Client) *Monitor {
 	m := &Monitor{
-		client:       client,
-		registry:     prometheus.NewRegistry(),
-		stakes:       make(map[string]*StakeSnapshot),
-		jobs:         make(map[string]*JobLifecycle),
-		startedAt:    time.Now(),
-		rpcReachable: true,
-		errors:       make(chan error, 16),
+		base: eventindexer.NewBase(eventindexer.Config{
+			Client:                     client,
+			Namespace:                  "ledgermonitor",
+			SecondsSinceLastMetricName: "adamaton_ledger_seconds_since_last_event",
+			SecondsSinceLastMetricHelp: "Seconds since the most recent Ledger event of any kind; -1 if none seen yet.",
+		}),
+		stakes: make(map[string]*StakeSnapshot),
+		jobs:   make(map[string]*JobLifecycle),
 	}
 	// Counter values are float64; wei is uint256. We downcast via
 	// big.Int -> float64, which silently loses precision above 2^53.
@@ -195,28 +188,23 @@ func New(client *eth.Client) *Monitor {
 		Name: "adamaton_ledger_jobs_locked_total",
 		Help: "Running count of Ledger.StakeLocked events observed (active-locks-created, not currently-active count).",
 	})
-	m.secondsSinceLast = prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "adamaton_ledger_seconds_since_last_event",
-		Help: "Seconds since the most recent Ledger event of any kind; -1 if none seen yet.",
-	}, m.secondsSinceLastFn)
-	m.registry.MustRegister(
+	m.base.Registry().MustRegister(
 		m.stakeDeposited,
 		m.stakeWithdrawn,
 		m.jobsSettled,
 		m.jobsSlashed,
 		m.jobsLocked,
-		m.secondsSinceLast,
 	)
 	return m
 }
 
 // Registry exposes the Prometheus registry so callers can hand it to
 // promhttp.HandlerFor.
-func (m *Monitor) Registry() *prometheus.Registry { return m.registry }
+func (m *Monitor) Registry() *prometheus.Registry { return m.base.Registry() }
 
 // Errors returns the async error channel. Drain in a goroutine; the
 // channel is closed by Stop.
-func (m *Monitor) Errors() <-chan error { return m.errors }
+func (m *Monitor) Errors() <-chan error { return m.base.Errors() }
 
 // Start subscribes to Ledger.StakeDeposited / StakeWithdrawn /
 // StakeLocked / JobSettled / JobSlashed and spawns one consumer
@@ -224,55 +212,117 @@ func (m *Monitor) Errors() <-chan error { return m.errors }
 //
 // Re-calling Start while already running is a no-op.
 func (m *Monitor) Start(ctx context.Context) error {
-	m.startMu.Lock()
-	defer m.startMu.Unlock()
-	if m.started {
-		return nil
-	}
-	if m.client == nil {
-		return errors.New("ledgermonitor: nil client")
-	}
-	ledger, err := m.client.Ledger()
+	ledger, err := m.base.Client().Ledger()
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: bind ledger: %w", err)
 	}
+	return m.base.Start(ctx, []eventindexer.SetupFunc{
+		func(runCtx context.Context) error {
+			return m.subscribeStakeDeposited(runCtx, ledger)
+		},
+		func(runCtx context.Context) error {
+			return m.subscribeStakeWithdrawn(runCtx, ledger)
+		},
+		func(runCtx context.Context) error {
+			return m.subscribeStakeLocked(runCtx, ledger)
+		},
+		func(runCtx context.Context) error {
+			return m.subscribeJobSettled(runCtx, ledger)
+		},
+		func(runCtx context.Context) error {
+			return m.subscribeJobSlashed(runCtx, ledger)
+		},
+	})
+}
 
-	runCtx, cancel := context.WithCancel(ctx)
-	watchOpts := &bind.WatchOpts{Context: runCtx}
-
-	setups := []func() error{
-		func() error { return m.subscribeStakeDeposited(runCtx, ledger, watchOpts) },
-		func() error { return m.subscribeStakeWithdrawn(runCtx, ledger, watchOpts) },
-		func() error { return m.subscribeStakeLocked(runCtx, ledger, watchOpts) },
-		func() error { return m.subscribeJobSettled(runCtx, ledger, watchOpts) },
-		func() error { return m.subscribeJobSlashed(runCtx, ledger, watchOpts) },
+// BackfillFrom replays Ledger-contract events from fromBlock through the
+// chain's latest block, invoking the same handle* callbacks that live
+// subscriptions use. Idempotent for already-seen entries (later writes win).
+//
+// Call BEFORE Start to bootstrap recent state on daemon restart. Calling
+// AFTER Start is not supported in v1.0 and returns an error to discourage
+// concurrent backfill + live races.
+//
+// Unlike the live Watch* subscriptions, FilterLogs works over plain HTTP
+// — no WebSocket transport is required for backfill.
+func (m *Monitor) BackfillFrom(ctx context.Context, fromBlock uint64) error {
+	if err := m.base.RefuseIfStarted("BackfillFrom"); err != nil {
+		return err
 	}
-	for _, setup := range setups {
-		if err := setup(); err != nil {
-			cancel()
-			m.wg.Wait()
-			return err
-		}
+	if m.base.Client() == nil {
+		return fmt.Errorf("ledgermonitor: nil client")
+	}
+	ledger, err := m.base.Client().Ledger()
+	if err != nil {
+		return fmt.Errorf("ledgermonitor: bind ledger: %w", err)
+	}
+	opts := &bind.FilterOpts{Start: fromBlock, End: nil, Context: ctx}
+
+	depositedIt, err := ledger.FilterStakeDeposited(opts, nil)
+	if err != nil {
+		return fmt.Errorf("ledgermonitor: FilterStakeDeposited: %w", err)
+	}
+	defer depositedIt.Close()
+	for depositedIt.Next() {
+		m.handleStakeDeposited(depositedIt.Event)
+	}
+	if err := depositedIt.Error(); err != nil {
+		return fmt.Errorf("ledgermonitor: iterate StakeDeposited: %w", err)
 	}
 
-	m.cancel = cancel
-	m.started = true
+	withdrawnIt, err := ledger.FilterStakeWithdrawn(opts, nil)
+	if err != nil {
+		return fmt.Errorf("ledgermonitor: FilterStakeWithdrawn: %w", err)
+	}
+	defer withdrawnIt.Close()
+	for withdrawnIt.Next() {
+		m.handleStakeWithdrawn(withdrawnIt.Event)
+	}
+	if err := withdrawnIt.Error(); err != nil {
+		return fmt.Errorf("ledgermonitor: iterate StakeWithdrawn: %w", err)
+	}
+
+	lockedIt, err := ledger.FilterStakeLocked(opts, nil, nil, nil)
+	if err != nil {
+		return fmt.Errorf("ledgermonitor: FilterStakeLocked: %w", err)
+	}
+	defer lockedIt.Close()
+	for lockedIt.Next() {
+		m.handleStakeLocked(lockedIt.Event)
+	}
+	if err := lockedIt.Error(); err != nil {
+		return fmt.Errorf("ledgermonitor: iterate StakeLocked: %w", err)
+	}
+
+	settledIt, err := ledger.FilterJobSettled(opts, nil, nil)
+	if err != nil {
+		return fmt.Errorf("ledgermonitor: FilterJobSettled: %w", err)
+	}
+	defer settledIt.Close()
+	for settledIt.Next() {
+		m.handleJobSettled(settledIt.Event)
+	}
+	if err := settledIt.Error(); err != nil {
+		return fmt.Errorf("ledgermonitor: iterate JobSettled: %w", err)
+	}
+
+	slashedIt, err := ledger.FilterJobSlashed(opts, nil)
+	if err != nil {
+		return fmt.Errorf("ledgermonitor: FilterJobSlashed: %w", err)
+	}
+	defer slashedIt.Close()
+	for slashedIt.Next() {
+		m.handleJobSlashed(slashedIt.Event)
+	}
+	if err := slashedIt.Error(); err != nil {
+		return fmt.Errorf("ledgermonitor: iterate JobSlashed: %w", err)
+	}
 	return nil
 }
 
 // Stop cancels the subscription context and waits for goroutines to
 // drain. Idempotent — calling Stop twice is safe.
-func (m *Monitor) Stop() {
-	m.stopOnce.Do(func() {
-		m.startMu.Lock()
-		if m.cancel != nil {
-			m.cancel()
-		}
-		m.startMu.Unlock()
-		m.wg.Wait()
-		close(m.errors)
-	})
-}
+func (m *Monitor) Stop() { m.base.Stop() }
 
 // Stakes returns a copied snapshot of currently-observed stake summaries.
 // Safe to call concurrently with event ingestion.
@@ -306,184 +356,63 @@ func (m *Monitor) Snapshot() Snapshot {
 // SecondsSinceLastEvent returns time since the most recent observed
 // Ledger event of any kind, or -1 if none have been seen.
 func (m *Monitor) SecondsSinceLastEvent() float64 {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if m.lastEventAt.IsZero() {
-		return -1
-	}
-	return time.Since(m.lastEventAt).Seconds()
+	return m.base.SecondsSinceLastEvent()
 }
 
 // HealthCheck pings the RPC once via eth_blockNumber and caches the
 // result for HTTP /health calls. Caller decides cadence; the embedded
 // check inside the Monitor's lifecycle is not automatic.
-//
-// BlockNumber is the cheapest call that actually traverses the network —
-// checking only the cached ChainID would mark a long-dead RPC healthy
-// because chain ID is resolved once at dial time.
 func (m *Monitor) HealthCheck(ctx context.Context) error {
-	if m.client == nil {
-		return errors.New("ledgermonitor: nil client")
-	}
-	rpc := m.client.RPC()
-	if rpc == nil {
-		m.mu.Lock()
-		m.rpcReachable = false
-		m.rpcCheckedAt = time.Now().UTC()
-		m.mu.Unlock()
-		return errors.New("ledgermonitor: nil rpc handle")
-	}
-	if _, err := rpc.BlockNumber(ctx); err != nil {
-		m.mu.Lock()
-		m.rpcReachable = false
-		m.rpcCheckedAt = time.Now().UTC()
-		m.mu.Unlock()
-		return fmt.Errorf("ledgermonitor: eth_blockNumber: %w", err)
-	}
-	m.mu.Lock()
-	m.rpcReachable = true
-	m.rpcCheckedAt = time.Now().UTC()
-	m.mu.Unlock()
-	return nil
+	return m.base.HealthCheck(ctx)
 }
 
-func (m *Monitor) subscribeStakeDeposited(ctx context.Context, l *abigen.Ledger, opts *bind.WatchOpts) error {
+func (m *Monitor) subscribeStakeDeposited(ctx context.Context, l *abigen.Ledger) error {
 	sink := make(chan *abigen.LedgerStakeDeposited, 16)
-	sub, err := l.WatchStakeDeposited(opts, sink, nil)
+	sub, err := l.WatchStakeDeposited(&bind.WatchOpts{Context: ctx}, sink, nil)
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: WatchStakeDeposited: %w", err)
 	}
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		defer sub.Unsubscribe()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case err := <-sub.Err():
-				m.emitErr(err)
-				return
-			case ev := <-sink:
-				if ev == nil {
-					continue
-				}
-				m.handleStakeDeposited(ev)
-			}
-		}
-	}()
+	eventindexer.SubscribeLoop(m.base, ctx, sink, sub, m.handleStakeDeposited)
 	return nil
 }
 
-func (m *Monitor) subscribeStakeWithdrawn(ctx context.Context, l *abigen.Ledger, opts *bind.WatchOpts) error {
+func (m *Monitor) subscribeStakeWithdrawn(ctx context.Context, l *abigen.Ledger) error {
 	sink := make(chan *abigen.LedgerStakeWithdrawn, 16)
-	sub, err := l.WatchStakeWithdrawn(opts, sink, nil)
+	sub, err := l.WatchStakeWithdrawn(&bind.WatchOpts{Context: ctx}, sink, nil)
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: WatchStakeWithdrawn: %w", err)
 	}
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		defer sub.Unsubscribe()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case err := <-sub.Err():
-				m.emitErr(err)
-				return
-			case ev := <-sink:
-				if ev == nil {
-					continue
-				}
-				m.handleStakeWithdrawn(ev)
-			}
-		}
-	}()
+	eventindexer.SubscribeLoop(m.base, ctx, sink, sub, m.handleStakeWithdrawn)
 	return nil
 }
 
-func (m *Monitor) subscribeStakeLocked(ctx context.Context, l *abigen.Ledger, opts *bind.WatchOpts) error {
+func (m *Monitor) subscribeStakeLocked(ctx context.Context, l *abigen.Ledger) error {
 	sink := make(chan *abigen.LedgerStakeLocked, 16)
-	sub, err := l.WatchStakeLocked(opts, sink, nil, nil, nil)
+	sub, err := l.WatchStakeLocked(&bind.WatchOpts{Context: ctx}, sink, nil, nil, nil)
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: WatchStakeLocked: %w", err)
 	}
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		defer sub.Unsubscribe()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case err := <-sub.Err():
-				m.emitErr(err)
-				return
-			case ev := <-sink:
-				if ev == nil {
-					continue
-				}
-				m.handleStakeLocked(ev)
-			}
-		}
-	}()
+	eventindexer.SubscribeLoop(m.base, ctx, sink, sub, m.handleStakeLocked)
 	return nil
 }
 
-func (m *Monitor) subscribeJobSettled(ctx context.Context, l *abigen.Ledger, opts *bind.WatchOpts) error {
+func (m *Monitor) subscribeJobSettled(ctx context.Context, l *abigen.Ledger) error {
 	sink := make(chan *abigen.LedgerJobSettled, 16)
-	sub, err := l.WatchJobSettled(opts, sink, nil, nil)
+	sub, err := l.WatchJobSettled(&bind.WatchOpts{Context: ctx}, sink, nil, nil)
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: WatchJobSettled: %w", err)
 	}
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		defer sub.Unsubscribe()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case err := <-sub.Err():
-				m.emitErr(err)
-				return
-			case ev := <-sink:
-				if ev == nil {
-					continue
-				}
-				m.handleJobSettled(ev)
-			}
-		}
-	}()
+	eventindexer.SubscribeLoop(m.base, ctx, sink, sub, m.handleJobSettled)
 	return nil
 }
 
-func (m *Monitor) subscribeJobSlashed(ctx context.Context, l *abigen.Ledger, opts *bind.WatchOpts) error {
+func (m *Monitor) subscribeJobSlashed(ctx context.Context, l *abigen.Ledger) error {
 	sink := make(chan *abigen.LedgerJobSlashed, 16)
-	sub, err := l.WatchJobSlashed(opts, sink, nil)
+	sub, err := l.WatchJobSlashed(&bind.WatchOpts{Context: ctx}, sink, nil)
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: WatchJobSlashed: %w", err)
 	}
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		defer sub.Unsubscribe()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case err := <-sub.Err():
-				m.emitErr(err)
-				return
-			case ev := <-sink:
-				if ev == nil {
-					continue
-				}
-				m.handleJobSlashed(ev)
-			}
-		}
-	}()
+	eventindexer.SubscribeLoop(m.base, ctx, sink, sub, m.handleJobSlashed)
 	return nil
 }
 
@@ -506,9 +435,9 @@ func (m *Monitor) handleStakeDeposited(ev *abigen.LedgerStakeDeposited) {
 	s.LastEventAt = now
 	s.LastEventBlock = ev.Raw.BlockNumber
 	s.LastEventTx = ev.Raw.TxHash.Hex()
-	m.lastEventAt = now
 	m.mu.Unlock()
 
+	m.base.RecordEvent(now)
 	m.stakeDeposited.Add(weiToFloat(amt))
 }
 
@@ -531,9 +460,9 @@ func (m *Monitor) handleStakeWithdrawn(ev *abigen.LedgerStakeWithdrawn) {
 	s.LastEventAt = now
 	s.LastEventBlock = ev.Raw.BlockNumber
 	s.LastEventTx = ev.Raw.TxHash.Hex()
-	m.lastEventAt = now
 	m.mu.Unlock()
 
+	m.base.RecordEvent(now)
 	m.stakeWithdrawn.Add(weiToFloat(amt))
 }
 
@@ -555,9 +484,9 @@ func (m *Monitor) handleStakeLocked(ev *abigen.LedgerStakeLocked) {
 	j.LockedAt = now
 	j.LockedBlock = ev.Raw.BlockNumber
 	j.LockedTx = ev.Raw.TxHash.Hex()
-	m.lastEventAt = now
 	m.mu.Unlock()
 
+	m.base.RecordEvent(now)
 	m.jobsLocked.Inc()
 }
 
@@ -581,9 +510,9 @@ func (m *Monitor) handleJobSettled(ev *abigen.LedgerJobSettled) {
 	j.SettledAt = now
 	j.SettledBlock = ev.Raw.BlockNumber
 	j.SettledTx = ev.Raw.TxHash.Hex()
-	m.lastEventAt = now
 	m.mu.Unlock()
 
+	m.base.RecordEvent(now)
 	m.jobsSettled.Inc()
 }
 
@@ -603,22 +532,10 @@ func (m *Monitor) handleJobSlashed(ev *abigen.LedgerJobSlashed) {
 	j.SlashedAt = now
 	j.SlashedBlock = ev.Raw.BlockNumber
 	j.SlashedTx = ev.Raw.TxHash.Hex()
-	m.lastEventAt = now
 	m.mu.Unlock()
 
+	m.base.RecordEvent(now)
 	m.jobsSlashed.Inc()
-}
-
-func (m *Monitor) secondsSinceLastFn() float64 { return m.SecondsSinceLastEvent() }
-
-func (m *Monitor) emitErr(err error) {
-	if err == nil || errors.Is(err, context.Canceled) {
-		return
-	}
-	select {
-	case m.errors <- err:
-	default:
-	}
 }
 
 // safeBig returns x or new(big.Int) if x is nil, so downstream

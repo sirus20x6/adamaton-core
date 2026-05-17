@@ -3,7 +3,6 @@ package auditmonitor
 import (
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/sirus20x6/adamaton-core/p2p/eth"
 	"github.com/sirus20x6/adamaton-core/p2p/eth/abigen"
+	"github.com/sirus20x6/adamaton-core/p2p/eth/eventindexer"
 )
 
 // Outcome captures the observable state of one job's audit outcome on
@@ -67,43 +67,31 @@ type Outcome struct {
 // Errors() returns a channel of async subscription errors that the
 // caller must drain.
 type Monitor struct {
-	client *eth.Client
+	base *eventindexer.Base
 
 	// Prometheus
-	registry            *prometheus.Registry
 	outcomesTotal       *prometheus.CounterVec
 	challengesTotal     prometheus.Counter
 	finalizedChallenged prometheus.Counter
 	pendingOutcomes     prometheus.Gauge
-	secondsSinceLast    prometheus.GaugeFunc
 
 	// State
-	mu           sync.RWMutex
-	outcomes     map[string]*Outcome
-	lastEventAt  time.Time
-	startedAt    time.Time
-	rpcReachable bool
-	rpcCheckedAt time.Time
-
-	// Subscription lifecycle
-	startMu  sync.Mutex
-	started  bool
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
-	errors   chan error
-	stopOnce sync.Once
+	mu       sync.RWMutex
+	outcomes map[string]*Outcome
 }
 
 // New constructs a Monitor bound to client. The constructor never
 // touches the network; it is safe to call before the chain is up.
 func New(client *eth.Client) *Monitor {
+	base := eventindexer.NewBase(eventindexer.Config{
+		Client:                     client,
+		Namespace:                  "auditmonitor",
+		SecondsSinceLastMetricName: "adamaton_audit_seconds_since_last_outcome",
+		SecondsSinceLastMetricHelp: "Seconds since the most recent OutcomePosted event; -1 if none seen yet.",
+	})
 	m := &Monitor{
-		client:       client,
-		registry:     prometheus.NewRegistry(),
-		outcomes:     make(map[string]*Outcome),
-		startedAt:    time.Now(),
-		rpcReachable: true,
-		errors:       make(chan error, 16),
+		base:     base,
+		outcomes: make(map[string]*Outcome),
 	}
 	m.outcomesTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "adamaton_audit_outcomes_total",
@@ -121,27 +109,22 @@ func New(client *eth.Client) *Monitor {
 		Name: "adamaton_audit_outcomes_pending",
 		Help: "Number of posted outcomes the monitor has observed that are not yet finalized.",
 	})
-	m.secondsSinceLast = prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "adamaton_audit_seconds_since_last_outcome",
-		Help: "Seconds since the most recent OutcomePosted event; -1 if none seen yet.",
-	}, m.secondsSinceLastFn)
-	m.registry.MustRegister(
+	base.Registry().MustRegister(
 		m.outcomesTotal,
 		m.challengesTotal,
 		m.finalizedChallenged,
 		m.pendingOutcomes,
-		m.secondsSinceLast,
 	)
 	return m
 }
 
 // Registry exposes the Prometheus registry so cmd/audit-monitor can
 // hand it to promhttp.HandlerFor.
-func (m *Monitor) Registry() *prometheus.Registry { return m.registry }
+func (m *Monitor) Registry() *prometheus.Registry { return m.base.Registry() }
 
 // Errors returns the async error channel. Drain in a goroutine; the
 // channel is closed by Stop.
-func (m *Monitor) Errors() <-chan error { return m.errors }
+func (m *Monitor) Errors() <-chan error { return m.base.Errors() }
 
 // Start subscribes to Audit.OutcomePosted / OutcomeChallenged /
 // OutcomeFinalizedChallenged and spawns one consumer goroutine per
@@ -149,38 +132,23 @@ func (m *Monitor) Errors() <-chan error { return m.errors }
 //
 // Re-calling Start while already running is a no-op.
 func (m *Monitor) Start(ctx context.Context) error {
-	m.startMu.Lock()
-	defer m.startMu.Unlock()
-	if m.started {
-		return nil
-	}
-	if m.client == nil {
-		return errors.New("auditmonitor: nil client")
-	}
-	audit, err := m.client.Audit()
+	audit, err := m.base.Client().Audit()
 	if err != nil {
 		return fmt.Errorf("auditmonitor: bind audit: %w", err)
 	}
 
-	runCtx, cancel := context.WithCancel(ctx)
-	watchOpts := &bind.WatchOpts{Context: runCtx}
-
-	setups := []func() error{
-		func() error { return m.subscribeOutcomePosted(runCtx, audit, watchOpts) },
-		func() error { return m.subscribeOutcomeChallenged(runCtx, audit, watchOpts) },
-		func() error { return m.subscribeOutcomeFinalizedChallenged(runCtx, audit, watchOpts) },
+	setups := []eventindexer.SetupFunc{
+		func(runCtx context.Context) error {
+			return m.subscribeOutcomePosted(runCtx, audit, &bind.WatchOpts{Context: runCtx})
+		},
+		func(runCtx context.Context) error {
+			return m.subscribeOutcomeChallenged(runCtx, audit, &bind.WatchOpts{Context: runCtx})
+		},
+		func(runCtx context.Context) error {
+			return m.subscribeOutcomeFinalizedChallenged(runCtx, audit, &bind.WatchOpts{Context: runCtx})
+		},
 	}
-	for _, setup := range setups {
-		if err := setup(); err != nil {
-			cancel()
-			m.wg.Wait()
-			return err
-		}
-	}
-
-	m.cancel = cancel
-	m.started = true
-	return nil
+	return m.base.Start(ctx, setups)
 }
 
 // BackfillFrom replays audit-contract events from fromBlock through the
@@ -194,16 +162,14 @@ func (m *Monitor) Start(ctx context.Context) error {
 // Unlike the live Watch* subscriptions, FilterLogs works over plain HTTP
 // — no WebSocket transport is required for backfill.
 func (m *Monitor) BackfillFrom(ctx context.Context, fromBlock uint64) error {
-	m.startMu.Lock()
-	alreadyStarted := m.started
-	m.startMu.Unlock()
-	if alreadyStarted {
-		return errors.New("auditmonitor: BackfillFrom must be called before Start")
+	if err := m.base.RefuseIfStarted("BackfillFrom"); err != nil {
+		return err
 	}
-	if m.client == nil {
-		return errors.New("auditmonitor: nil client")
+	client := m.base.Client()
+	if client == nil {
+		return fmt.Errorf("auditmonitor: nil client")
 	}
-	audit, err := m.client.Audit()
+	audit, err := client.Audit()
 	if err != nil {
 		return fmt.Errorf("auditmonitor: bind audit: %w", err)
 	}
@@ -249,17 +215,7 @@ func (m *Monitor) BackfillFrom(ctx context.Context, fromBlock uint64) error {
 
 // Stop cancels the subscription context and waits for goroutines to
 // drain. Idempotent — calling Stop twice is safe.
-func (m *Monitor) Stop() {
-	m.stopOnce.Do(func() {
-		m.startMu.Lock()
-		if m.cancel != nil {
-			m.cancel()
-		}
-		m.startMu.Unlock()
-		m.wg.Wait()
-		close(m.errors)
-	})
-}
+func (m *Monitor) Stop() { m.base.Stop() }
 
 // Outcomes returns a copied snapshot of currently-observed outcomes.
 // Safe to call concurrently with event ingestion.
@@ -275,14 +231,7 @@ func (m *Monitor) Outcomes() []Outcome {
 
 // SecondsSinceLastEvent returns time since the most recent observed
 // OutcomePosted, or -1 if none have been seen.
-func (m *Monitor) SecondsSinceLastEvent() float64 {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if m.lastEventAt.IsZero() {
-		return -1
-	}
-	return time.Since(m.lastEventAt).Seconds()
-}
+func (m *Monitor) SecondsSinceLastEvent() float64 { return m.base.SecondsSinceLastEvent() }
 
 // HealthCheck pings the RPC once via eth_blockNumber and caches the
 // result for HTTP /health calls. Caller decides cadence; the embedded
@@ -291,31 +240,7 @@ func (m *Monitor) SecondsSinceLastEvent() float64 {
 // BlockNumber is the cheapest call that actually traverses the network —
 // checking only the cached ChainID would mark a long-dead RPC healthy
 // because chain ID is resolved once at dial time.
-func (m *Monitor) HealthCheck(ctx context.Context) error {
-	if m.client == nil {
-		return errors.New("auditmonitor: nil client")
-	}
-	rpc := m.client.RPC()
-	if rpc == nil {
-		m.mu.Lock()
-		m.rpcReachable = false
-		m.rpcCheckedAt = time.Now().UTC()
-		m.mu.Unlock()
-		return errors.New("auditmonitor: nil rpc handle")
-	}
-	if _, err := rpc.BlockNumber(ctx); err != nil {
-		m.mu.Lock()
-		m.rpcReachable = false
-		m.rpcCheckedAt = time.Now().UTC()
-		m.mu.Unlock()
-		return fmt.Errorf("auditmonitor: eth_blockNumber: %w", err)
-	}
-	m.mu.Lock()
-	m.rpcReachable = true
-	m.rpcCheckedAt = time.Now().UTC()
-	m.mu.Unlock()
-	return nil
-}
+func (m *Monitor) HealthCheck(ctx context.Context) error { return m.base.HealthCheck(ctx) }
 
 func (m *Monitor) subscribeOutcomePosted(ctx context.Context, audit *abigen.Audit, opts *bind.WatchOpts) error {
 	sink := make(chan *abigen.AuditOutcomePosted, 16)
@@ -323,22 +248,7 @@ func (m *Monitor) subscribeOutcomePosted(ctx context.Context, audit *abigen.Audi
 	if err != nil {
 		return fmt.Errorf("auditmonitor: WatchOutcomePosted: %w", err)
 	}
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		defer sub.Unsubscribe()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case err := <-sub.Err():
-				m.emitErr(err)
-				return
-			case ev := <-sink:
-				m.handleOutcomePosted(ev)
-			}
-		}
-	}()
+	eventindexer.SubscribeLoop[abigen.AuditOutcomePosted](m.base, ctx, sink, sub, m.handleOutcomePosted)
 	return nil
 }
 
@@ -348,22 +258,7 @@ func (m *Monitor) subscribeOutcomeChallenged(ctx context.Context, audit *abigen.
 	if err != nil {
 		return fmt.Errorf("auditmonitor: WatchOutcomeChallenged: %w", err)
 	}
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		defer sub.Unsubscribe()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case err := <-sub.Err():
-				m.emitErr(err)
-				return
-			case ev := <-sink:
-				m.handleOutcomeChallenged(ev)
-			}
-		}
-	}()
+	eventindexer.SubscribeLoop[abigen.AuditOutcomeChallenged](m.base, ctx, sink, sub, m.handleOutcomeChallenged)
 	return nil
 }
 
@@ -373,27 +268,13 @@ func (m *Monitor) subscribeOutcomeFinalizedChallenged(ctx context.Context, audit
 	if err != nil {
 		return fmt.Errorf("auditmonitor: WatchOutcomeFinalizedChallenged: %w", err)
 	}
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		defer sub.Unsubscribe()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case err := <-sub.Err():
-				m.emitErr(err)
-				return
-			case ev := <-sink:
-				m.handleOutcomeFinalizedChallenged(ev)
-			}
-		}
-	}()
+	eventindexer.SubscribeLoop[abigen.AuditOutcomeFinalizedChallenged](m.base, ctx, sink, sub, m.handleOutcomeFinalizedChallenged)
 	return nil
 }
 
 func (m *Monitor) handleOutcomePosted(ev *abigen.AuditOutcomePosted) {
 	jobID := hex.EncodeToString(ev.JobId[:])
+	now := time.Now().UTC()
 	m.mu.Lock()
 	o, ok := m.outcomes[jobID]
 	if !ok {
@@ -403,10 +284,9 @@ func (m *Monitor) handleOutcomePosted(ev *abigen.AuditOutcomePosted) {
 	o.Worker = strings.ToLower(ev.Worker.Hex())
 	o.Pass = ev.Pass
 	o.SimilarityBps = ev.SimilarityBps
-	o.PostedAt = time.Now().UTC()
+	o.PostedAt = now
 	o.PostedBlock = ev.Raw.BlockNumber
 	o.PostedTx = ev.Raw.TxHash.Hex()
-	m.lastEventAt = o.PostedAt
 	pending := 0
 	for _, x := range m.outcomes {
 		if !x.FinalizedChallenged {
@@ -414,6 +294,7 @@ func (m *Monitor) handleOutcomePosted(ev *abigen.AuditOutcomePosted) {
 		}
 	}
 	m.mu.Unlock()
+	m.base.RecordEvent(now)
 	passLabel := "false"
 	if ev.Pass {
 		passLabel = "true"
@@ -424,6 +305,7 @@ func (m *Monitor) handleOutcomePosted(ev *abigen.AuditOutcomePosted) {
 
 func (m *Monitor) handleOutcomeChallenged(ev *abigen.AuditOutcomeChallenged) {
 	jobID := hex.EncodeToString(ev.JobId[:])
+	now := time.Now().UTC()
 	m.mu.Lock()
 	o, ok := m.outcomes[jobID]
 	if !ok {
@@ -432,15 +314,16 @@ func (m *Monitor) handleOutcomeChallenged(ev *abigen.AuditOutcomeChallenged) {
 	}
 	o.Challenged = true
 	o.Challenger = strings.ToLower(ev.Challenger.Hex())
-	o.ChallengedAt = time.Now().UTC()
+	o.ChallengedAt = now
 	o.ChallengedTx = ev.Raw.TxHash.Hex()
-	m.lastEventAt = o.ChallengedAt
 	m.mu.Unlock()
+	m.base.RecordEvent(now)
 	m.challengesTotal.Inc()
 }
 
 func (m *Monitor) handleOutcomeFinalizedChallenged(ev *abigen.AuditOutcomeFinalizedChallenged) {
 	jobID := hex.EncodeToString(ev.JobId[:])
+	now := time.Now().UTC()
 	m.mu.Lock()
 	o, ok := m.outcomes[jobID]
 	if !ok {
@@ -448,8 +331,7 @@ func (m *Monitor) handleOutcomeFinalizedChallenged(ev *abigen.AuditOutcomeFinali
 		m.outcomes[jobID] = o
 	}
 	o.FinalizedChallenged = true
-	o.FinalizedChallengedAt = time.Now().UTC()
-	m.lastEventAt = o.FinalizedChallengedAt
+	o.FinalizedChallengedAt = now
 	pending := 0
 	for _, x := range m.outcomes {
 		if !x.FinalizedChallenged {
@@ -457,18 +339,7 @@ func (m *Monitor) handleOutcomeFinalizedChallenged(ev *abigen.AuditOutcomeFinali
 		}
 	}
 	m.mu.Unlock()
+	m.base.RecordEvent(now)
 	m.finalizedChallenged.Inc()
 	m.pendingOutcomes.Set(float64(pending))
-}
-
-func (m *Monitor) secondsSinceLastFn() float64 { return m.SecondsSinceLastEvent() }
-
-func (m *Monitor) emitErr(err error) {
-	if err == nil || errors.Is(err, context.Canceled) {
-		return
-	}
-	select {
-	case m.errors <- err:
-	default:
-	}
 }

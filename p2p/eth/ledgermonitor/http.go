@@ -3,8 +3,6 @@ package ledgermonitor
 import (
 	"encoding/json"
 	"net/http"
-
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 // RegisterRoutes wires the Monitor's HTTP surfaces onto mux:
@@ -16,51 +14,26 @@ import (
 //	                 (lock + settle + slash).
 //	GET /metrics   — Prometheus exposition format (via promhttp).
 //
-// Caller may further wrap the mux for auth / TLS / etc.
+// /health and /metrics are served by eventindexer.Base; this Monitor
+// adds /stakes and /jobs on top. Caller may further wrap the mux for
+// auth / TLS / etc.
 func (m *Monitor) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/health", m.handleHealth)
+	m.base.RegisterMetricsAndHealth(mux, m.healthExtras)
 	mux.HandleFunc("/stakes", m.handleStakes)
 	mux.HandleFunc("/jobs", m.handleJobs)
-	mux.Handle("/metrics", promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{}))
 }
 
-func (m *Monitor) handleHealth(w http.ResponseWriter, r *http.Request) {
+// healthExtras supplies the monitor-specific counts that eventindexer.Base
+// merges into the /health JSON body.
+func (m *Monitor) healthExtras() map[string]any {
 	m.mu.RLock()
-	reachable := m.rpcReachable
-	lastChecked := m.rpcCheckedAt
-	lastEvent := m.lastEventAt
 	stakesCount := len(m.stakes)
 	jobsCount := len(m.jobs)
 	m.mu.RUnlock()
-
-	status := http.StatusOK
-	if !reachable {
-		status = http.StatusServiceUnavailable
+	return map[string]any{
+		"stakes_count": stakesCount,
+		"jobs_count":   jobsCount,
 	}
-
-	body := struct {
-		Status       string `json:"status"`
-		RPCReachable bool   `json:"rpc_reachable"`
-		RPCCheckedAt string `json:"rpc_checked_at,omitempty"`
-		LastEventAt  string `json:"last_event_at,omitempty"`
-		StakesCount  int    `json:"stakes_count"`
-		JobsCount    int    `json:"jobs_count"`
-	}{
-		Status:       statusWord(reachable),
-		RPCReachable: reachable,
-		StakesCount:  stakesCount,
-		JobsCount:    jobsCount,
-	}
-	if !lastChecked.IsZero() {
-		body.RPCCheckedAt = lastChecked.UTC().Format("2006-01-02T15:04:05Z")
-	}
-	if !lastEvent.IsZero() {
-		body.LastEventAt = lastEvent.UTC().Format("2006-01-02T15:04:05Z")
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }
 
 func (m *Monitor) handleStakes(w http.ResponseWriter, r *http.Request) {
@@ -73,11 +46,4 @@ func (m *Monitor) handleJobs(w http.ResponseWriter, r *http.Request) {
 	jobs := m.Jobs()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(jobs)
-}
-
-func statusWord(ok bool) string {
-	if ok {
-		return "ok"
-	}
-	return "degraded"
 }

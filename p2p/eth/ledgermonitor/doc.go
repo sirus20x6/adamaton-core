@@ -15,9 +15,11 @@
 //     New(). Anvil serves WebSocket on the same port as HTTP, so for
 //     local dev just swap the URL scheme.
 //   - State is in-memory only — if the daemon restarts, it loses the
-//     replay history. Operators can re-bootstrap by pointing the daemon
-//     at a fresh RPC endpoint and waiting for live events; backfill via
-//     FilterLogs is reserved for a follow-up PR.
+//     replay history. Operators can re-bootstrap recent state by calling
+//     Monitor.BackfillFrom(ctx, fromBlock) BEFORE Start; this replays the
+//     same StakeDeposited / StakeWithdrawn / StakeLocked / JobSettled /
+//     JobSlashed events through the live handler path via FilterLogs.
+//     Backfill works over plain HTTP — the WS requirement is Watch-only.
 //   - Wei amounts surface in Prometheus counters as float64. Per-event
 //     deltas and aggregate sums above 2^53 wei (~9.0 * 10^6 ETH) lose
 //     precision. v1.0 stakes are <100 ETH, comfortably under the
