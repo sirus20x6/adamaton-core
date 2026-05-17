@@ -24,23 +24,8 @@ import (
 
 // ErrReputationCapInsufficient is returned by Submit when the worker's
 // effective reputation cap (in USDC-denominated score units) is less than
-// the job's gross value (in USDC) AND no credit can cover the shortfall
-// (no publisher credit policy, or the policy's limits are exhausted).
-// Callers can detect this via errors.Is.
+// the job's gross value (in USDC). Callers can detect this via errors.Is.
 var ErrReputationCapInsufficient = errors.New("worker reputation cap insufficient for job value")
-
-// ErrIdentityRegistrationMissingDonation is returned when a
-// JobIdentityRegistration job has a non-positive donation value. The
-// donation value (job.Value) is the gwei-denominated stake the
-// registering node puts up to mint their identity.
-var ErrIdentityRegistrationMissingDonation = errors.New("identity-registration job requires positive donation value")
-
-// IdentityRegistrationSeverityFailThreshold is the audit severity above
-// which an identity-registration job is considered failed. Stricter than
-// paid-job auditing (which has graduated severity bands) because identity
-// creation is a one-shot trust event — anything beyond a trivial drift
-// must block the mint.
-const IdentityRegistrationSeverityFailThreshold = 0.5
 
 // OrchestratorConfig is the static policy the orchestrator consults during
 // lifecycle execution. Values are read once per Submit call and never
@@ -54,7 +39,7 @@ type OrchestratorConfig struct {
 	// HighValueAuditThreshold: jobs with Value >= this trigger ForceAudit
 	// rather than probabilistic SubmitJobForAudit. Per the design,
 	// high-value jobs should be ~100% audited.
-	HighValueAuditThreshold types.Money
+	HighValueAuditThreshold types.Gwei
 }
 
 // defaultStakeMultiplier is used when a job category isn't present in
@@ -71,7 +56,7 @@ func DefaultConfig() OrchestratorConfig {
 			types.JobEmbedding: 10.0,
 			types.JobRerank:    10.0,
 		},
-		HighValueAuditThreshold: 100 * types.USDC,
+		HighValueAuditThreshold: 100 * types.ETH,
 	}
 }
 
@@ -96,26 +81,9 @@ type Outcome struct {
 	Receipt       *types.JobReceipt
 	Audit         *types.AuditOutcome
 	SlashFraction float64
-	PaidToWorker  types.Money
-	Slashed       types.Money
-
-	// CreditConsumed is the gwei amount of publisher→worker credit
-	// charged at rep-check time to cover a reputation-cap shortfall.
-	// Zero when the worker's rep was sufficient or no policy applied.
-	CreditConsumed types.Gwei
-	// CreditRepaid is the gwei amount actually returned to the publisher
-	// on settle. Equals CreditConsumed on clean settlement; equals
-	// CreditConsumed*(1-slashFraction) on partial slash; zero on full
-	// slash (publisher eats the loss).
-	CreditRepaid types.Gwei
-
-	// IdentityMinted is true when a JobIdentityRegistration job's audit
-	// passed and the donation credit was applied. The actual on-chain
-	// mint happens via the AuditEngine's OnchainPoster (Part B) outside
-	// this lifecycle; in-memory tests can assert against this flag.
-	IdentityMinted bool
-
-	Error error
+	PaidToWorker  types.Gwei
+	Slashed       types.Gwei
+	Error         error
 }
 
 // Submit drives the job from offer through settle (or slash). It
@@ -154,89 +122,48 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 		"category": string(job.Category),
 	})
 
-	// Identity-registration jobs follow a distinct lifecycle: no rep
-	// check, lock the donation 1:1 from the worker's stake, audit, and
-	// on pass credit the donation + release the stake (the donation IS
-	// the work, not a payment). On fail, full-slash the donation. The
-	// helper returns the populated outcome; no other steps run.
-	if job.Category == types.JobIdentityRegistration {
-		return o.submitIdentityRegistration(job, outcome)
-	}
-
 	// Step 3: Check reputation cap. Worker must have rep cap (in
 	// USDC-denominated score units) >= job.Value-in-USDC. Per
 	// 01-contracts.md, rep score is roughly USDC-denominated.
-	//
-	// v1.0 addition (step 2.5): if the worker's cap is insufficient, try
-	// to cover the shortfall from the publisher's credit policy. If
-	// consumption succeeds, the (publisher, debt) pair is remembered for
-	// repayment on settle.
-	jobValueUSDC := int64(job.Value / types.USDC)
+	jobValueUSDC := int64(job.Value / types.ETH)
 	repCap := o.Federation.EffectiveReputationCap(job.Worker)
-	var creditConsumed types.Gwei
 	if repCap < jobValueUSDC {
-		shortfall := jobValueUSDC - repCap
-		if job.Publisher == "" {
-			err := fmt.Errorf("orchestrator: %s: %w (cap=%d, need=%d; no publisher to extend credit)",
-				"rep_check", ErrReputationCapInsufficient, repCap, jobValueUSDC)
-			outcome.Error = err
-			o.emit("job_rejected", map[string]any{
-				"job":     string(job.ID),
-				"worker":  string(job.Worker),
-				"value":   int64(job.Value),
-				"reason":  "reputation_cap_insufficient",
-				"rep_cap": repCap,
-			})
-			return outcome, err
-		}
-		ok, ccErr := o.Federation.ConsumeCredit(job.Publisher, job.Worker, types.Gwei(shortfall))
-		if ccErr != nil {
-			wrapped := fmt.Errorf("orchestrator: %s: consume_credit: %w", "rep_check", ccErr)
-			outcome.Error = wrapped
-			return outcome, wrapped
-		}
-		if !ok {
-			err := fmt.Errorf("orchestrator: %s: %w (cap=%d, need=%d, shortfall=%d; publisher credit unavailable)",
-				"rep_check", ErrReputationCapInsufficient, repCap, jobValueUSDC, shortfall)
-			outcome.Error = err
-			o.emit("job_rejected", map[string]any{
-				"job":       string(job.ID),
-				"worker":    string(job.Worker),
-				"publisher": string(job.Publisher),
-				"value":     int64(job.Value),
-				"reason":    "credit_unavailable",
-				"rep_cap":   repCap,
-				"shortfall": shortfall,
-			})
-			return outcome, err
-		}
-		creditConsumed = types.Gwei(shortfall)
-		outcome.CreditConsumed = creditConsumed
-		o.emit("credit_consumed", map[string]any{
-			"job":       string(job.ID),
-			"publisher": string(job.Publisher),
-			"worker":    string(job.Worker),
-			"amount":    int64(creditConsumed),
+		err := fmt.Errorf("orchestrator: %s: %w (cap=%d, need=%d)",
+			"rep_check", ErrReputationCapInsufficient, repCap, jobValueUSDC)
+		outcome.Error = err
+		o.emit("job_rejected", map[string]any{
+			"job":     string(job.ID),
+			"worker":  string(job.Worker),
+			"value":   int64(job.Value),
+			"reason":  "reputation_cap_insufficient",
+			"rep_cap": repCap,
 		})
+		return outcome, err
 	}
 
-	// Step 4: Lock stake.
+	// Step 4: Lock stake + gross. The contract escrows both legs at lock
+	// time: the worker's stake (job.Value * stakeMultiplier) and the
+	// publisher's gross payment (job.Value). Both come from each party's
+	// available stake balance.
 	mult, ok := o.Config.StakeMultiplier[job.Category]
 	if !ok {
 		slog.Warn("no stake multiplier for category, using default 10x", "category", job.Category)
 		mult = defaultStakeMultiplier
 	}
-	lockAmount := types.Money(float64(job.Value) * mult)
-	if err := o.Ledger.LockForJob(job.Worker, job.ID, lockAmount); err != nil {
+	stakeAmount := types.Gwei(float64(job.Value) * mult)
+	grossAmount := job.Value
+	if err := o.Ledger.LockForJob(job.Worker, job.Publisher, job.ID, stakeAmount, grossAmount); err != nil {
 		wrapped := fmt.Errorf("orchestrator: %s: %w", "lock_stake", err)
 		outcome.Error = wrapped
 		o.emit("job_rejected", map[string]any{
-			"job":         string(job.ID),
-			"worker":      string(job.Worker),
-			"value":       int64(job.Value),
-			"reason":      "lock_failed",
-			"lock_amount": int64(lockAmount),
-			"error":       err.Error(),
+			"job":          string(job.ID),
+			"worker":       string(job.Worker),
+			"publisher":    string(job.Publisher),
+			"value":        int64(job.Value),
+			"reason":       "lock_failed",
+			"stake_amount": int64(stakeAmount),
+			"gross_amount": int64(grossAmount),
+			"error":        err.Error(),
 		})
 		return outcome, wrapped
 	}
@@ -327,33 +254,33 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 		}
 	}
 
-	// Step 8: Release + settle. Slashed funds go to the insurance reserve
-	// (the ledger handles that routing internally).
-	slashed, _, relErr := o.Ledger.ReleaseFromJob(job.ID, slashFraction)
-	if relErr != nil {
-		wrapped := fmt.Errorf("orchestrator: %s: %w", "release", relErr)
-		outcome.Error = wrapped
-		return outcome, wrapped
-	}
-	outcome.Slashed = slashed
-
-	// Look up pool tax rate for settlement. If the worker is pooled, use
-	// the pool's rate; if solo, zero.
+	// Step 8: Release OR settle (mutually exclusive). The contract holds
+	// both legs of the trade in the lock record, and each terminal call
+	// consumes the record:
+	//   - ReleaseFromJob (slash path): publisher gets full refund, worker
+	//     stake is split between insurance reserve (slashed) and worker
+	//     available (returned). No worker payment.
+	//   - SettleJob (clean path): worker gets paid (gross net of taxes),
+	//     worker stake released fully. Publisher's gross is consumed.
+	// We route based on slashFraction: any positive slash → slash path.
+	var workerPool types.PoolID
+	pooled := false
 	var poolTaxRate float64
-	workerPool, pooled := o.Federation.PoolOf(job.Worker)
+	workerPool, pooled = o.Federation.PoolOf(job.Worker)
 	if pooled {
 		poolTaxRate = o.Federation.PoolTaxRate(workerPool)
 	}
 
-	if slashFraction < 1.0 {
-		networkTaxRate, taxErr := o.Ledger.NetworkTaxRate()
-		if taxErr != nil {
-			wrapped := fmt.Errorf("orchestrator: %s: %w", "network tax rate", taxErr)
+	if slashFraction > 0 {
+		slashed, _, relErr := o.Ledger.ReleaseFromJob(job.ID, slashFraction)
+		if relErr != nil {
+			wrapped := fmt.Errorf("orchestrator: %s: %w", "release", relErr)
 			outcome.Error = wrapped
 			return outcome, wrapped
 		}
-		paid, sErr := o.Ledger.SettleJob(job.ID, job.Worker, job.Value,
-			networkTaxRate, poolTaxRate)
+		outcome.Slashed = slashed
+	} else {
+		paid, sErr := o.Ledger.SettleJob(job.ID, poolTaxRate)
 		if sErr != nil {
 			wrapped := fmt.Errorf("orchestrator: %s: %w", "settle", sErr)
 			outcome.Error = wrapped
@@ -362,50 +289,9 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 		outcome.PaidToWorker = paid
 	}
 
-	// Step 8.5/8.6: Credit repay. If credit was consumed at rep-check
-	// time, the repay is proportional to (1 - slashFraction):
-	//   - clean settle (slashFraction == 0)  -> repay full debt
-	//   - partial slash (0 < frac < 1)       -> repay debt * (1 - frac)
-	//   - full slash (frac == 1)             -> no repay; emit default
-	if creditConsumed > 0 {
-		switch {
-		case slashFraction >= 1.0:
-			o.emit("credit_defaulted", map[string]any{
-				"job":       string(job.ID),
-				"publisher": string(job.Publisher),
-				"worker":    string(job.Worker),
-				"amount":    int64(creditConsumed),
-			})
-		default:
-			repayAmount := types.Gwei(float64(creditConsumed) * (1.0 - slashFraction))
-			if repayAmount < 0 {
-				repayAmount = 0
-			}
-			if repayAmount > creditConsumed {
-				repayAmount = creditConsumed
-			}
-			if err := o.Federation.RepayCredit(job.Publisher, job.Worker, repayAmount); err != nil {
-				slog.Warn("failed to repay credit",
-					"job", string(job.ID),
-					"publisher", string(job.Publisher),
-					"worker", string(job.Worker),
-					"amount", int64(repayAmount),
-					"err", err)
-			} else {
-				outcome.CreditRepaid = repayAmount
-				o.emit("credit_repaid", map[string]any{
-					"job":       string(job.ID),
-					"publisher": string(job.Publisher),
-					"worker":    string(job.Worker),
-					"amount":    int64(repayAmount),
-				})
-			}
-		}
-	}
-
 	// Step 9: Record settlement volume (pool tier tracking). Only when
-	// settled and the worker is pooled.
-	if slashFraction < 1.0 && pooled {
+	// settled (clean path) and the worker is pooled.
+	if slashFraction == 0 && pooled {
 		if err := o.Federation.RecordSettlement(workerPool, job.Value); err != nil {
 			// Non-fatal: log and proceed. Volume tracking is observability.
 			slog.Warn("failed to record settlement volume",
@@ -427,154 +313,24 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 		o.Audit.ReportDetectedFraud(*auditOutcome)
 	}
 
-	// Step 12: Telemetry — slash / settle terminal events.
+	// Step 12: Telemetry — slash / settle terminal events. Mutually
+	// exclusive: a job is either slashed (publisher refunded, worker
+	// stake split) or settled (worker paid, stake released).
 	if slashFraction > 0 {
 		o.emit("job_slashed", map[string]any{
 			"job":            string(job.ID),
 			"worker":         string(job.Worker),
+			"publisher":      string(job.Publisher),
 			"value":          int64(job.Value),
 			"slash_fraction": slashFraction,
-			"slashed":        int64(slashed),
-			"paid_to_worker": int64(outcome.PaidToWorker),
+			"slashed":        int64(outcome.Slashed),
 		})
-	}
-	if slashFraction < 1.0 {
+	} else {
 		o.emit("job_settled", map[string]any{
 			"job":            string(job.ID),
 			"worker":         string(job.Worker),
 			"value":          int64(job.Value),
 			"paid_to_worker": int64(outcome.PaidToWorker),
-			"slash_fraction": slashFraction,
-		})
-	}
-
-	return outcome, nil
-}
-
-// submitIdentityRegistration drives the v1.0 identity-registration
-// lifecycle. The registering node is both publisher and worker — they
-// put up the donation as a stake commitment, do the compute work, and
-// on audit pass earn donation-credit + recover their stake. On audit
-// fail, the donation is fully slashed and no identity is minted.
-//
-// Lifecycle differs from the paid-job path:
-//   - No reputation cap check (the node has no identity yet).
-//   - Lock is 1:1 with job.Value (no stake multiplier). The donation
-//     IS the stake commitment.
-//   - On audit PASS (severity <= threshold): release with slashFraction=0
-//     (return all stake), call AddDonationCredit. Do NOT SettleJob —
-//     the donation isn't a payment, it's the work.
-//   - On audit FAIL (severity > threshold): release with slashFraction=1
-//     (full slash). Do NOT call AddDonationCredit.
-//   - On-chain mint happens via Audit's OnchainPoster (Part B) — that
-//     emits a chain event Audit.sol consumes to call
-//     Registry.mintIdentity. The in-memory lifecycle here records
-//     IdentityMinted=true on PASS as the local signal.
-func (o *Orchestrator) submitIdentityRegistration(job types.Job, outcome Outcome) (Outcome, error) {
-	if job.Value <= 0 {
-		err := fmt.Errorf("orchestrator: %s: %w", "register_validate", ErrIdentityRegistrationMissingDonation)
-		outcome.Error = err
-		return outcome, err
-	}
-
-	// Lock the donation 1:1 from the registering node's deposited stake.
-	// The node must have deposited via the ledger before this Submit call.
-	donation := job.Value
-	if err := o.Ledger.LockForJob(job.Worker, job.ID, donation); err != nil {
-		wrapped := fmt.Errorf("orchestrator: %s: %w", "register_lock", err)
-		outcome.Error = wrapped
-		o.emit("identity_rejected", map[string]any{
-			"job":      string(job.ID),
-			"worker":   string(job.Worker),
-			"donation": int64(donation),
-			"reason":   "lock_failed",
-			"error":    err.Error(),
-		})
-		return outcome, wrapped
-	}
-
-	// Execute (the registering node runs the donation work themselves).
-	receipt, err := o.Provider.Run(job)
-	if err != nil {
-		if _, _, relErr := o.Ledger.ReleaseFromJob(job.ID, 0); relErr != nil {
-			slog.Error("failed to release lock after provider error",
-				"job", string(job.ID), "release_err", relErr)
-		}
-		wrapped := fmt.Errorf("orchestrator: %s: %w", "register_execute", err)
-		outcome.Error = wrapped
-		o.emit("identity_rejected", map[string]any{
-			"job":    string(job.ID),
-			"worker": string(job.Worker),
-			"reason": "provider_run_error",
-			"error":  err.Error(),
-		})
-		return outcome, wrapped
-	}
-	outcome.Receipt = &receipt
-
-	// Identity registration is a one-shot trust event: always ForceAudit.
-	auditOutcome, aErr := o.Audit.ForceAudit(job, receipt)
-	if aErr != nil {
-		if _, _, relErr := o.Ledger.ReleaseFromJob(job.ID, 0); relErr != nil {
-			slog.Error("failed to release lock after audit error",
-				"job", string(job.ID), "release_err", relErr)
-		}
-		wrapped := fmt.Errorf("orchestrator: %s: %w", "register_audit", aErr)
-		outcome.Error = wrapped
-		return outcome, wrapped
-	}
-	outcome.Audit = &auditOutcome
-
-	// Pass/fail decision: severity > threshold ⇒ fail and full slash.
-	// We honor outcome.Pass too — an explicit failed outcome (Pass=false)
-	// fails even if severity is low.
-	registrationPassed := auditOutcome.Pass && auditOutcome.Severity <= IdentityRegistrationSeverityFailThreshold
-	var slashFraction float64
-	if !registrationPassed {
-		slashFraction = 1.0
-	}
-	outcome.SlashFraction = slashFraction
-
-	slashed, _, relErr := o.Ledger.ReleaseFromJob(job.ID, slashFraction)
-	if relErr != nil {
-		wrapped := fmt.Errorf("orchestrator: %s: %w", "register_release", relErr)
-		outcome.Error = wrapped
-		return outcome, wrapped
-	}
-	outcome.Slashed = slashed
-
-	if registrationPassed {
-		if err := o.Federation.AddDonationCredit(job.Worker, donation); err != nil {
-			slog.Warn("failed to add donation credit on identity pass",
-				"job", string(job.ID), "worker", string(job.Worker), "err", err)
-		} else {
-			outcome.IdentityMinted = true
-		}
-		// Apply audit outcome to reputation (rewards the donation work).
-		if err := o.Federation.OnAuditOutcome(auditOutcome); err != nil {
-			slog.Warn("failed to apply identity audit outcome to reputation",
-				"job", string(job.ID), "audit_id", string(auditOutcome.ID), "err", err)
-		}
-		o.emit("identity_minted", map[string]any{
-			"job":      string(job.ID),
-			"worker":   string(job.Worker),
-			"donation": int64(donation),
-			"audit_id": string(auditOutcome.ID),
-		})
-	} else {
-		// Failed registration: identity NOT minted, donation routed to
-		// reserve via the slash, audit outcome reported for fraud
-		// telemetry / control law.
-		o.Audit.ReportDetectedFraud(auditOutcome)
-		o.emit("identity_rejected", map[string]any{
-			"job":        string(job.ID),
-			"worker":     string(job.Worker),
-			"donation":   int64(donation),
-			"audit_id":   string(auditOutcome.ID),
-			"similarity": auditOutcome.Similarity,
-			"severity":   auditOutcome.Severity,
-			"slashed":    int64(slashed),
-			"reason":     "audit_failed",
 		})
 	}
 

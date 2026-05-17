@@ -31,7 +31,7 @@ var (
 
 // LedgerMetaData contains all meta data concerning the Ledger contract.
 var LedgerMetaData = &bind.MetaData{
-	ABI: "[{\"type\":\"function\",\"name\":\"initialize\",\"inputs\":[{\"name\":\"safe\",\"type\":\"address\"},{\"name\":\"orchestratorRoleHolder\",\"type\":\"address\"},{\"name\":\"auditRoleHolder\",\"type\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"depositStake\",\"inputs\":[],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"withdrawStake\",\"inputs\":[{\"name\":\"weiAmount\",\"type\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"getStake\",\"inputs\":[{\"name\":\"node\",\"type\":\"address\"}],\"outputs\":[{\"name\":\"available\",\"type\":\"uint256\"},{\"name\":\"lockedTotal\",\"type\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"lockForJob\",\"inputs\":[{\"name\":\"node\",\"type\":\"address\"},{\"name\":\"jobId\",\"type\":\"bytes32\"},{\"name\":\"weiAmount\",\"type\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"releaseFromJob\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\"},{\"name\":\"slashFractionBps\",\"type\":\"uint16\"}],\"outputs\":[{\"name\":\"slashed\",\"type\":\"uint256\"},{\"name\":\"returned\",\"type\":\"uint256\"}],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"settleJob\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\"},{\"name\":\"worker\",\"type\":\"address\"},{\"name\":\"grossWei\",\"type\":\"uint256\"},{\"name\":\"poolTaxBps\",\"type\":\"uint16\"}],\"outputs\":[{\"name\":\"paidWei\",\"type\":\"uint256\"}],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"payoutFromReserve\",\"inputs\":[{\"name\":\"to\",\"type\":\"address\"},{\"name\":\"weiAmount\",\"type\":\"uint256\"},{\"name\":\"reasonHash\",\"type\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"networkTaxBps\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint16\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"updateNetworkTaxBps\",\"inputs\":[{\"name\":\"newBps\",\"type\":\"uint16\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"insuranceReserveWei\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"event\",\"name\":\"StakeDeposited\",\"inputs\":[{\"name\":\"node\",\"type\":\"address\",\"indexed\":true},{\"name\":\"weiAmount\",\"type\":\"uint256\",\"indexed\":false}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"StakeWithdrawn\",\"inputs\":[{\"name\":\"node\",\"type\":\"address\",\"indexed\":true},{\"name\":\"weiAmount\",\"type\":\"uint256\",\"indexed\":false}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"StakeLocked\",\"inputs\":[{\"name\":\"node\",\"type\":\"address\",\"indexed\":true},{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true},{\"name\":\"weiAmount\",\"type\":\"uint256\",\"indexed\":false}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"JobSlashed\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true},{\"name\":\"slashedWei\",\"type\":\"uint256\",\"indexed\":false},{\"name\":\"slashFractionBps\",\"type\":\"uint16\",\"indexed\":false}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"JobSettled\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true},{\"name\":\"worker\",\"type\":\"address\",\"indexed\":true},{\"name\":\"paidWei\",\"type\":\"uint256\",\"indexed\":false},{\"name\":\"networkTaxWei\",\"type\":\"uint256\",\"indexed\":false},{\"name\":\"poolTaxWei\",\"type\":\"uint256\",\"indexed\":false}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"ReservePayout\",\"inputs\":[{\"name\":\"to\",\"type\":\"address\",\"indexed\":true},{\"name\":\"weiAmount\",\"type\":\"uint256\",\"indexed\":false},{\"name\":\"reasonHash\",\"type\":\"bytes32\",\"indexed\":false}],\"anonymous\":false}]",
+	ABI: "[{\"type\":\"constructor\",\"inputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"AUDIT_ROLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"DEFAULT_ADMIN_ROLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"GOVERNANCE_ROLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"MAX_COMBINED_TAX_BPS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint16\",\"internalType\":\"uint16\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"NETWORK_TAX_CEILING_BPS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint16\",\"internalType\":\"uint16\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"NETWORK_TAX_FLOOR_BPS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint16\",\"internalType\":\"uint16\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"ORCHESTRATOR_ROLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"UPGRADER_ROLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"UPGRADE_INTERFACE_VERSION\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"string\",\"internalType\":\"string\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"availableWei\",\"inputs\":[{\"name\":\"node\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"depositStake\",\"inputs\":[],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"getRoleAdmin\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"getStake\",\"inputs\":[{\"name\":\"node\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"available\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"lockedTotal\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"grantRole\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"hasRole\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"initialize\",\"inputs\":[{\"name\":\"safe\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"orchestratorRoleHolder\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"auditRoleHolder\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"insuranceReserveWei\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"lockForJob\",\"inputs\":[{\"name\":\"worker\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"publisher\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"stakeWei\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"grossWei\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"lockedWei\",\"inputs\":[{\"name\":\"node\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"locks\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"worker\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"publisher\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"stakeWei\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"grossWei\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"networkTaxBps\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint16\",\"internalType\":\"uint16\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"payoutFromReserve\",\"inputs\":[{\"name\":\"to\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"weiAmount\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"reasonHash\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"proxiableUUID\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"releaseFromJob\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"slashFractionBps\",\"type\":\"uint16\",\"internalType\":\"uint16\"}],\"outputs\":[{\"name\":\"slashedStake\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"returnedStake\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"renounceRole\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"callerConfirmation\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"revokeRole\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"settleJob\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"poolTaxBps\",\"type\":\"uint16\",\"internalType\":\"uint16\"}],\"outputs\":[{\"name\":\"paidWei\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"supportsInterface\",\"inputs\":[{\"name\":\"interfaceId\",\"type\":\"bytes4\",\"internalType\":\"bytes4\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"updateNetworkTaxBps\",\"inputs\":[{\"name\":\"newBps\",\"type\":\"uint16\",\"internalType\":\"uint16\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"upgradeToAndCall\",\"inputs\":[{\"name\":\"newImplementation\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"data\",\"type\":\"bytes\",\"internalType\":\"bytes\"}],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"withdrawStake\",\"inputs\":[{\"name\":\"weiAmount\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"event\",\"name\":\"Initialized\",\"inputs\":[{\"name\":\"version\",\"type\":\"uint64\",\"indexed\":false,\"internalType\":\"uint64\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"JobSettled\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"worker\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"paidWei\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"},{\"name\":\"networkTaxWei\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"},{\"name\":\"poolTaxWei\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"JobSlashed\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"slashedStakeWei\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"},{\"name\":\"slashFractionBps\",\"type\":\"uint16\",\"indexed\":false,\"internalType\":\"uint16\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"NetworkTaxUpdated\",\"inputs\":[{\"name\":\"oldBps\",\"type\":\"uint16\",\"indexed\":false,\"internalType\":\"uint16\"},{\"name\":\"newBps\",\"type\":\"uint16\",\"indexed\":false,\"internalType\":\"uint16\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"ReservePayout\",\"inputs\":[{\"name\":\"to\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"weiAmount\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"},{\"name\":\"reasonHash\",\"type\":\"bytes32\",\"indexed\":false,\"internalType\":\"bytes32\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"RoleAdminChanged\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"previousAdminRole\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"newAdminRole\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"RoleGranted\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"sender\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"RoleRevoked\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"sender\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"StakeDeposited\",\"inputs\":[{\"name\":\"node\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"weiAmount\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"StakeLocked\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"worker\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"publisher\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"stakeWei\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"},{\"name\":\"grossWei\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"StakeWithdrawn\",\"inputs\":[{\"name\":\"node\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"weiAmount\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"Upgraded\",\"inputs\":[{\"name\":\"implementation\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"error\",\"name\":\"AccessControlBadConfirmation\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"AccessControlUnauthorizedAccount\",\"inputs\":[{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"neededRole\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"AddressEmptyCode\",\"inputs\":[{\"name\":\"target\",\"type\":\"address\",\"internalType\":\"address\"}]},{\"type\":\"error\",\"name\":\"CombinedTaxTooHigh\",\"inputs\":[{\"name\":\"networkBps\",\"type\":\"uint16\",\"internalType\":\"uint16\"},{\"name\":\"poolBps\",\"type\":\"uint16\",\"internalType\":\"uint16\"},{\"name\":\"maxBps\",\"type\":\"uint16\",\"internalType\":\"uint16\"}]},{\"type\":\"error\",\"name\":\"ERC1967InvalidImplementation\",\"inputs\":[{\"name\":\"implementation\",\"type\":\"address\",\"internalType\":\"address\"}]},{\"type\":\"error\",\"name\":\"ERC1967NonPayable\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"FailedCall\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"InsufficientReserve\",\"inputs\":[{\"name\":\"requested\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"available\",\"type\":\"uint256\",\"internalType\":\"uint256\"}]},{\"type\":\"error\",\"name\":\"InsufficientStake\",\"inputs\":[{\"name\":\"node\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"requested\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"available\",\"type\":\"uint256\",\"internalType\":\"uint256\"}]},{\"type\":\"error\",\"name\":\"InvalidInitialization\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"InvalidPublisher\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"InvalidRecipient\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"InvalidSlashFraction\",\"inputs\":[{\"name\":\"bps\",\"type\":\"uint16\",\"internalType\":\"uint16\"}]},{\"type\":\"error\",\"name\":\"InvalidWorker\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"JobIdReused\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"NetworkTaxOutOfRange\",\"inputs\":[{\"name\":\"bps\",\"type\":\"uint16\",\"internalType\":\"uint16\"}]},{\"type\":\"error\",\"name\":\"NotInitializing\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"ReentrancyGuardReentrantCall\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"TransferFailed\",\"inputs\":[{\"name\":\"to\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"weiAmount\",\"type\":\"uint256\",\"internalType\":\"uint256\"}]},{\"type\":\"error\",\"name\":\"UUPSUnauthorizedCallContext\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"UUPSUnsupportedProxiableUUID\",\"inputs\":[{\"name\":\"slot\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"UnknownJob\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]}]",
 }
 
 // LedgerABI is the input ABI used to generate the binding from.
@@ -180,6 +180,347 @@ func (_Ledger *LedgerTransactorRaw) Transact(opts *bind.TransactOpts, method str
 	return _Ledger.Contract.contract.Transact(opts, method, params...)
 }
 
+// AUDITROLE is a free data retrieval call binding the contract method 0x503642bb.
+//
+// Solidity: function AUDIT_ROLE() view returns(bytes32)
+func (_Ledger *LedgerCaller) AUDITROLE(opts *bind.CallOpts) ([32]byte, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "AUDIT_ROLE")
+
+	if err != nil {
+		return *new([32]byte), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
+
+	return out0, err
+
+}
+
+// AUDITROLE is a free data retrieval call binding the contract method 0x503642bb.
+//
+// Solidity: function AUDIT_ROLE() view returns(bytes32)
+func (_Ledger *LedgerSession) AUDITROLE() ([32]byte, error) {
+	return _Ledger.Contract.AUDITROLE(&_Ledger.CallOpts)
+}
+
+// AUDITROLE is a free data retrieval call binding the contract method 0x503642bb.
+//
+// Solidity: function AUDIT_ROLE() view returns(bytes32)
+func (_Ledger *LedgerCallerSession) AUDITROLE() ([32]byte, error) {
+	return _Ledger.Contract.AUDITROLE(&_Ledger.CallOpts)
+}
+
+// DEFAULTADMINROLE is a free data retrieval call binding the contract method 0xa217fddf.
+//
+// Solidity: function DEFAULT_ADMIN_ROLE() view returns(bytes32)
+func (_Ledger *LedgerCaller) DEFAULTADMINROLE(opts *bind.CallOpts) ([32]byte, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "DEFAULT_ADMIN_ROLE")
+
+	if err != nil {
+		return *new([32]byte), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
+
+	return out0, err
+
+}
+
+// DEFAULTADMINROLE is a free data retrieval call binding the contract method 0xa217fddf.
+//
+// Solidity: function DEFAULT_ADMIN_ROLE() view returns(bytes32)
+func (_Ledger *LedgerSession) DEFAULTADMINROLE() ([32]byte, error) {
+	return _Ledger.Contract.DEFAULTADMINROLE(&_Ledger.CallOpts)
+}
+
+// DEFAULTADMINROLE is a free data retrieval call binding the contract method 0xa217fddf.
+//
+// Solidity: function DEFAULT_ADMIN_ROLE() view returns(bytes32)
+func (_Ledger *LedgerCallerSession) DEFAULTADMINROLE() ([32]byte, error) {
+	return _Ledger.Contract.DEFAULTADMINROLE(&_Ledger.CallOpts)
+}
+
+// GOVERNANCEROLE is a free data retrieval call binding the contract method 0xf36c8f5c.
+//
+// Solidity: function GOVERNANCE_ROLE() view returns(bytes32)
+func (_Ledger *LedgerCaller) GOVERNANCEROLE(opts *bind.CallOpts) ([32]byte, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "GOVERNANCE_ROLE")
+
+	if err != nil {
+		return *new([32]byte), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
+
+	return out0, err
+
+}
+
+// GOVERNANCEROLE is a free data retrieval call binding the contract method 0xf36c8f5c.
+//
+// Solidity: function GOVERNANCE_ROLE() view returns(bytes32)
+func (_Ledger *LedgerSession) GOVERNANCEROLE() ([32]byte, error) {
+	return _Ledger.Contract.GOVERNANCEROLE(&_Ledger.CallOpts)
+}
+
+// GOVERNANCEROLE is a free data retrieval call binding the contract method 0xf36c8f5c.
+//
+// Solidity: function GOVERNANCE_ROLE() view returns(bytes32)
+func (_Ledger *LedgerCallerSession) GOVERNANCEROLE() ([32]byte, error) {
+	return _Ledger.Contract.GOVERNANCEROLE(&_Ledger.CallOpts)
+}
+
+// MAXCOMBINEDTAXBPS is a free data retrieval call binding the contract method 0x58353380.
+//
+// Solidity: function MAX_COMBINED_TAX_BPS() view returns(uint16)
+func (_Ledger *LedgerCaller) MAXCOMBINEDTAXBPS(opts *bind.CallOpts) (uint16, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "MAX_COMBINED_TAX_BPS")
+
+	if err != nil {
+		return *new(uint16), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(uint16)).(*uint16)
+
+	return out0, err
+
+}
+
+// MAXCOMBINEDTAXBPS is a free data retrieval call binding the contract method 0x58353380.
+//
+// Solidity: function MAX_COMBINED_TAX_BPS() view returns(uint16)
+func (_Ledger *LedgerSession) MAXCOMBINEDTAXBPS() (uint16, error) {
+	return _Ledger.Contract.MAXCOMBINEDTAXBPS(&_Ledger.CallOpts)
+}
+
+// MAXCOMBINEDTAXBPS is a free data retrieval call binding the contract method 0x58353380.
+//
+// Solidity: function MAX_COMBINED_TAX_BPS() view returns(uint16)
+func (_Ledger *LedgerCallerSession) MAXCOMBINEDTAXBPS() (uint16, error) {
+	return _Ledger.Contract.MAXCOMBINEDTAXBPS(&_Ledger.CallOpts)
+}
+
+// NETWORKTAXCEILINGBPS is a free data retrieval call binding the contract method 0xcc3abb90.
+//
+// Solidity: function NETWORK_TAX_CEILING_BPS() view returns(uint16)
+func (_Ledger *LedgerCaller) NETWORKTAXCEILINGBPS(opts *bind.CallOpts) (uint16, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "NETWORK_TAX_CEILING_BPS")
+
+	if err != nil {
+		return *new(uint16), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(uint16)).(*uint16)
+
+	return out0, err
+
+}
+
+// NETWORKTAXCEILINGBPS is a free data retrieval call binding the contract method 0xcc3abb90.
+//
+// Solidity: function NETWORK_TAX_CEILING_BPS() view returns(uint16)
+func (_Ledger *LedgerSession) NETWORKTAXCEILINGBPS() (uint16, error) {
+	return _Ledger.Contract.NETWORKTAXCEILINGBPS(&_Ledger.CallOpts)
+}
+
+// NETWORKTAXCEILINGBPS is a free data retrieval call binding the contract method 0xcc3abb90.
+//
+// Solidity: function NETWORK_TAX_CEILING_BPS() view returns(uint16)
+func (_Ledger *LedgerCallerSession) NETWORKTAXCEILINGBPS() (uint16, error) {
+	return _Ledger.Contract.NETWORKTAXCEILINGBPS(&_Ledger.CallOpts)
+}
+
+// NETWORKTAXFLOORBPS is a free data retrieval call binding the contract method 0xe49fcefc.
+//
+// Solidity: function NETWORK_TAX_FLOOR_BPS() view returns(uint16)
+func (_Ledger *LedgerCaller) NETWORKTAXFLOORBPS(opts *bind.CallOpts) (uint16, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "NETWORK_TAX_FLOOR_BPS")
+
+	if err != nil {
+		return *new(uint16), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(uint16)).(*uint16)
+
+	return out0, err
+
+}
+
+// NETWORKTAXFLOORBPS is a free data retrieval call binding the contract method 0xe49fcefc.
+//
+// Solidity: function NETWORK_TAX_FLOOR_BPS() view returns(uint16)
+func (_Ledger *LedgerSession) NETWORKTAXFLOORBPS() (uint16, error) {
+	return _Ledger.Contract.NETWORKTAXFLOORBPS(&_Ledger.CallOpts)
+}
+
+// NETWORKTAXFLOORBPS is a free data retrieval call binding the contract method 0xe49fcefc.
+//
+// Solidity: function NETWORK_TAX_FLOOR_BPS() view returns(uint16)
+func (_Ledger *LedgerCallerSession) NETWORKTAXFLOORBPS() (uint16, error) {
+	return _Ledger.Contract.NETWORKTAXFLOORBPS(&_Ledger.CallOpts)
+}
+
+// ORCHESTRATORROLE is a free data retrieval call binding the contract method 0x09e0a34f.
+//
+// Solidity: function ORCHESTRATOR_ROLE() view returns(bytes32)
+func (_Ledger *LedgerCaller) ORCHESTRATORROLE(opts *bind.CallOpts) ([32]byte, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "ORCHESTRATOR_ROLE")
+
+	if err != nil {
+		return *new([32]byte), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
+
+	return out0, err
+
+}
+
+// ORCHESTRATORROLE is a free data retrieval call binding the contract method 0x09e0a34f.
+//
+// Solidity: function ORCHESTRATOR_ROLE() view returns(bytes32)
+func (_Ledger *LedgerSession) ORCHESTRATORROLE() ([32]byte, error) {
+	return _Ledger.Contract.ORCHESTRATORROLE(&_Ledger.CallOpts)
+}
+
+// ORCHESTRATORROLE is a free data retrieval call binding the contract method 0x09e0a34f.
+//
+// Solidity: function ORCHESTRATOR_ROLE() view returns(bytes32)
+func (_Ledger *LedgerCallerSession) ORCHESTRATORROLE() ([32]byte, error) {
+	return _Ledger.Contract.ORCHESTRATORROLE(&_Ledger.CallOpts)
+}
+
+// UPGRADERROLE is a free data retrieval call binding the contract method 0xf72c0d8b.
+//
+// Solidity: function UPGRADER_ROLE() view returns(bytes32)
+func (_Ledger *LedgerCaller) UPGRADERROLE(opts *bind.CallOpts) ([32]byte, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "UPGRADER_ROLE")
+
+	if err != nil {
+		return *new([32]byte), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
+
+	return out0, err
+
+}
+
+// UPGRADERROLE is a free data retrieval call binding the contract method 0xf72c0d8b.
+//
+// Solidity: function UPGRADER_ROLE() view returns(bytes32)
+func (_Ledger *LedgerSession) UPGRADERROLE() ([32]byte, error) {
+	return _Ledger.Contract.UPGRADERROLE(&_Ledger.CallOpts)
+}
+
+// UPGRADERROLE is a free data retrieval call binding the contract method 0xf72c0d8b.
+//
+// Solidity: function UPGRADER_ROLE() view returns(bytes32)
+func (_Ledger *LedgerCallerSession) UPGRADERROLE() ([32]byte, error) {
+	return _Ledger.Contract.UPGRADERROLE(&_Ledger.CallOpts)
+}
+
+// UPGRADEINTERFACEVERSION is a free data retrieval call binding the contract method 0xad3cb1cc.
+//
+// Solidity: function UPGRADE_INTERFACE_VERSION() view returns(string)
+func (_Ledger *LedgerCaller) UPGRADEINTERFACEVERSION(opts *bind.CallOpts) (string, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "UPGRADE_INTERFACE_VERSION")
+
+	if err != nil {
+		return *new(string), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(string)).(*string)
+
+	return out0, err
+
+}
+
+// UPGRADEINTERFACEVERSION is a free data retrieval call binding the contract method 0xad3cb1cc.
+//
+// Solidity: function UPGRADE_INTERFACE_VERSION() view returns(string)
+func (_Ledger *LedgerSession) UPGRADEINTERFACEVERSION() (string, error) {
+	return _Ledger.Contract.UPGRADEINTERFACEVERSION(&_Ledger.CallOpts)
+}
+
+// UPGRADEINTERFACEVERSION is a free data retrieval call binding the contract method 0xad3cb1cc.
+//
+// Solidity: function UPGRADE_INTERFACE_VERSION() view returns(string)
+func (_Ledger *LedgerCallerSession) UPGRADEINTERFACEVERSION() (string, error) {
+	return _Ledger.Contract.UPGRADEINTERFACEVERSION(&_Ledger.CallOpts)
+}
+
+// AvailableWei is a free data retrieval call binding the contract method 0x7d69503e.
+//
+// Solidity: function availableWei(address node) view returns(uint256)
+func (_Ledger *LedgerCaller) AvailableWei(opts *bind.CallOpts, node common.Address) (*big.Int, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "availableWei", node)
+
+	if err != nil {
+		return *new(*big.Int), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
+
+	return out0, err
+
+}
+
+// AvailableWei is a free data retrieval call binding the contract method 0x7d69503e.
+//
+// Solidity: function availableWei(address node) view returns(uint256)
+func (_Ledger *LedgerSession) AvailableWei(node common.Address) (*big.Int, error) {
+	return _Ledger.Contract.AvailableWei(&_Ledger.CallOpts, node)
+}
+
+// AvailableWei is a free data retrieval call binding the contract method 0x7d69503e.
+//
+// Solidity: function availableWei(address node) view returns(uint256)
+func (_Ledger *LedgerCallerSession) AvailableWei(node common.Address) (*big.Int, error) {
+	return _Ledger.Contract.AvailableWei(&_Ledger.CallOpts, node)
+}
+
+// GetRoleAdmin is a free data retrieval call binding the contract method 0x248a9ca3.
+//
+// Solidity: function getRoleAdmin(bytes32 role) view returns(bytes32)
+func (_Ledger *LedgerCaller) GetRoleAdmin(opts *bind.CallOpts, role [32]byte) ([32]byte, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "getRoleAdmin", role)
+
+	if err != nil {
+		return *new([32]byte), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
+
+	return out0, err
+
+}
+
+// GetRoleAdmin is a free data retrieval call binding the contract method 0x248a9ca3.
+//
+// Solidity: function getRoleAdmin(bytes32 role) view returns(bytes32)
+func (_Ledger *LedgerSession) GetRoleAdmin(role [32]byte) ([32]byte, error) {
+	return _Ledger.Contract.GetRoleAdmin(&_Ledger.CallOpts, role)
+}
+
+// GetRoleAdmin is a free data retrieval call binding the contract method 0x248a9ca3.
+//
+// Solidity: function getRoleAdmin(bytes32 role) view returns(bytes32)
+func (_Ledger *LedgerCallerSession) GetRoleAdmin(role [32]byte) ([32]byte, error) {
+	return _Ledger.Contract.GetRoleAdmin(&_Ledger.CallOpts, role)
+}
+
 // GetStake is a free data retrieval call binding the contract method 0x7a766460.
 //
 // Solidity: function getStake(address node) view returns(uint256 available, uint256 lockedTotal)
@@ -225,6 +566,37 @@ func (_Ledger *LedgerCallerSession) GetStake(node common.Address) (struct {
 	return _Ledger.Contract.GetStake(&_Ledger.CallOpts, node)
 }
 
+// HasRole is a free data retrieval call binding the contract method 0x91d14854.
+//
+// Solidity: function hasRole(bytes32 role, address account) view returns(bool)
+func (_Ledger *LedgerCaller) HasRole(opts *bind.CallOpts, role [32]byte, account common.Address) (bool, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "hasRole", role, account)
+
+	if err != nil {
+		return *new(bool), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(bool)).(*bool)
+
+	return out0, err
+
+}
+
+// HasRole is a free data retrieval call binding the contract method 0x91d14854.
+//
+// Solidity: function hasRole(bytes32 role, address account) view returns(bool)
+func (_Ledger *LedgerSession) HasRole(role [32]byte, account common.Address) (bool, error) {
+	return _Ledger.Contract.HasRole(&_Ledger.CallOpts, role, account)
+}
+
+// HasRole is a free data retrieval call binding the contract method 0x91d14854.
+//
+// Solidity: function hasRole(bytes32 role, address account) view returns(bool)
+func (_Ledger *LedgerCallerSession) HasRole(role [32]byte, account common.Address) (bool, error) {
+	return _Ledger.Contract.HasRole(&_Ledger.CallOpts, role, account)
+}
+
 // InsuranceReserveWei is a free data retrieval call binding the contract method 0x1a93ddb5.
 //
 // Solidity: function insuranceReserveWei() view returns(uint256)
@@ -254,6 +626,92 @@ func (_Ledger *LedgerSession) InsuranceReserveWei() (*big.Int, error) {
 // Solidity: function insuranceReserveWei() view returns(uint256)
 func (_Ledger *LedgerCallerSession) InsuranceReserveWei() (*big.Int, error) {
 	return _Ledger.Contract.InsuranceReserveWei(&_Ledger.CallOpts)
+}
+
+// LockedWei is a free data retrieval call binding the contract method 0xb8a35896.
+//
+// Solidity: function lockedWei(address node) view returns(uint256)
+func (_Ledger *LedgerCaller) LockedWei(opts *bind.CallOpts, node common.Address) (*big.Int, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "lockedWei", node)
+
+	if err != nil {
+		return *new(*big.Int), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
+
+	return out0, err
+
+}
+
+// LockedWei is a free data retrieval call binding the contract method 0xb8a35896.
+//
+// Solidity: function lockedWei(address node) view returns(uint256)
+func (_Ledger *LedgerSession) LockedWei(node common.Address) (*big.Int, error) {
+	return _Ledger.Contract.LockedWei(&_Ledger.CallOpts, node)
+}
+
+// LockedWei is a free data retrieval call binding the contract method 0xb8a35896.
+//
+// Solidity: function lockedWei(address node) view returns(uint256)
+func (_Ledger *LedgerCallerSession) LockedWei(node common.Address) (*big.Int, error) {
+	return _Ledger.Contract.LockedWei(&_Ledger.CallOpts, node)
+}
+
+// Locks is a free data retrieval call binding the contract method 0xed5e8437.
+//
+// Solidity: function locks(bytes32 jobId) view returns(address worker, address publisher, uint256 stakeWei, uint256 grossWei)
+func (_Ledger *LedgerCaller) Locks(opts *bind.CallOpts, jobId [32]byte) (struct {
+	Worker    common.Address
+	Publisher common.Address
+	StakeWei  *big.Int
+	GrossWei  *big.Int
+}, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "locks", jobId)
+
+	outstruct := new(struct {
+		Worker    common.Address
+		Publisher common.Address
+		StakeWei  *big.Int
+		GrossWei  *big.Int
+	})
+	if err != nil {
+		return *outstruct, err
+	}
+
+	outstruct.Worker = *abi.ConvertType(out[0], new(common.Address)).(*common.Address)
+	outstruct.Publisher = *abi.ConvertType(out[1], new(common.Address)).(*common.Address)
+	outstruct.StakeWei = *abi.ConvertType(out[2], new(*big.Int)).(**big.Int)
+	outstruct.GrossWei = *abi.ConvertType(out[3], new(*big.Int)).(**big.Int)
+
+	return *outstruct, err
+
+}
+
+// Locks is a free data retrieval call binding the contract method 0xed5e8437.
+//
+// Solidity: function locks(bytes32 jobId) view returns(address worker, address publisher, uint256 stakeWei, uint256 grossWei)
+func (_Ledger *LedgerSession) Locks(jobId [32]byte) (struct {
+	Worker    common.Address
+	Publisher common.Address
+	StakeWei  *big.Int
+	GrossWei  *big.Int
+}, error) {
+	return _Ledger.Contract.Locks(&_Ledger.CallOpts, jobId)
+}
+
+// Locks is a free data retrieval call binding the contract method 0xed5e8437.
+//
+// Solidity: function locks(bytes32 jobId) view returns(address worker, address publisher, uint256 stakeWei, uint256 grossWei)
+func (_Ledger *LedgerCallerSession) Locks(jobId [32]byte) (struct {
+	Worker    common.Address
+	Publisher common.Address
+	StakeWei  *big.Int
+	GrossWei  *big.Int
+}, error) {
+	return _Ledger.Contract.Locks(&_Ledger.CallOpts, jobId)
 }
 
 // NetworkTaxBps is a free data retrieval call binding the contract method 0x87cef7ab.
@@ -287,6 +745,68 @@ func (_Ledger *LedgerCallerSession) NetworkTaxBps() (uint16, error) {
 	return _Ledger.Contract.NetworkTaxBps(&_Ledger.CallOpts)
 }
 
+// ProxiableUUID is a free data retrieval call binding the contract method 0x52d1902d.
+//
+// Solidity: function proxiableUUID() view returns(bytes32)
+func (_Ledger *LedgerCaller) ProxiableUUID(opts *bind.CallOpts) ([32]byte, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "proxiableUUID")
+
+	if err != nil {
+		return *new([32]byte), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
+
+	return out0, err
+
+}
+
+// ProxiableUUID is a free data retrieval call binding the contract method 0x52d1902d.
+//
+// Solidity: function proxiableUUID() view returns(bytes32)
+func (_Ledger *LedgerSession) ProxiableUUID() ([32]byte, error) {
+	return _Ledger.Contract.ProxiableUUID(&_Ledger.CallOpts)
+}
+
+// ProxiableUUID is a free data retrieval call binding the contract method 0x52d1902d.
+//
+// Solidity: function proxiableUUID() view returns(bytes32)
+func (_Ledger *LedgerCallerSession) ProxiableUUID() ([32]byte, error) {
+	return _Ledger.Contract.ProxiableUUID(&_Ledger.CallOpts)
+}
+
+// SupportsInterface is a free data retrieval call binding the contract method 0x01ffc9a7.
+//
+// Solidity: function supportsInterface(bytes4 interfaceId) view returns(bool)
+func (_Ledger *LedgerCaller) SupportsInterface(opts *bind.CallOpts, interfaceId [4]byte) (bool, error) {
+	var out []interface{}
+	err := _Ledger.contract.Call(opts, &out, "supportsInterface", interfaceId)
+
+	if err != nil {
+		return *new(bool), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(bool)).(*bool)
+
+	return out0, err
+
+}
+
+// SupportsInterface is a free data retrieval call binding the contract method 0x01ffc9a7.
+//
+// Solidity: function supportsInterface(bytes4 interfaceId) view returns(bool)
+func (_Ledger *LedgerSession) SupportsInterface(interfaceId [4]byte) (bool, error) {
+	return _Ledger.Contract.SupportsInterface(&_Ledger.CallOpts, interfaceId)
+}
+
+// SupportsInterface is a free data retrieval call binding the contract method 0x01ffc9a7.
+//
+// Solidity: function supportsInterface(bytes4 interfaceId) view returns(bool)
+func (_Ledger *LedgerCallerSession) SupportsInterface(interfaceId [4]byte) (bool, error) {
+	return _Ledger.Contract.SupportsInterface(&_Ledger.CallOpts, interfaceId)
+}
+
 // DepositStake is a paid mutator transaction binding the contract method 0x0d2d76a2.
 //
 // Solidity: function depositStake() payable returns()
@@ -306,6 +826,27 @@ func (_Ledger *LedgerSession) DepositStake() (*types.Transaction, error) {
 // Solidity: function depositStake() payable returns()
 func (_Ledger *LedgerTransactorSession) DepositStake() (*types.Transaction, error) {
 	return _Ledger.Contract.DepositStake(&_Ledger.TransactOpts)
+}
+
+// GrantRole is a paid mutator transaction binding the contract method 0x2f2ff15d.
+//
+// Solidity: function grantRole(bytes32 role, address account) returns()
+func (_Ledger *LedgerTransactor) GrantRole(opts *bind.TransactOpts, role [32]byte, account common.Address) (*types.Transaction, error) {
+	return _Ledger.contract.Transact(opts, "grantRole", role, account)
+}
+
+// GrantRole is a paid mutator transaction binding the contract method 0x2f2ff15d.
+//
+// Solidity: function grantRole(bytes32 role, address account) returns()
+func (_Ledger *LedgerSession) GrantRole(role [32]byte, account common.Address) (*types.Transaction, error) {
+	return _Ledger.Contract.GrantRole(&_Ledger.TransactOpts, role, account)
+}
+
+// GrantRole is a paid mutator transaction binding the contract method 0x2f2ff15d.
+//
+// Solidity: function grantRole(bytes32 role, address account) returns()
+func (_Ledger *LedgerTransactorSession) GrantRole(role [32]byte, account common.Address) (*types.Transaction, error) {
+	return _Ledger.Contract.GrantRole(&_Ledger.TransactOpts, role, account)
 }
 
 // Initialize is a paid mutator transaction binding the contract method 0xc0c53b8b.
@@ -329,25 +870,25 @@ func (_Ledger *LedgerTransactorSession) Initialize(safe common.Address, orchestr
 	return _Ledger.Contract.Initialize(&_Ledger.TransactOpts, safe, orchestratorRoleHolder, auditRoleHolder)
 }
 
-// LockForJob is a paid mutator transaction binding the contract method 0xf3a4c353.
+// LockForJob is a paid mutator transaction binding the contract method 0xf455c468.
 //
-// Solidity: function lockForJob(address node, bytes32 jobId, uint256 weiAmount) returns()
-func (_Ledger *LedgerTransactor) LockForJob(opts *bind.TransactOpts, node common.Address, jobId [32]byte, weiAmount *big.Int) (*types.Transaction, error) {
-	return _Ledger.contract.Transact(opts, "lockForJob", node, jobId, weiAmount)
+// Solidity: function lockForJob(address worker, address publisher, bytes32 jobId, uint256 stakeWei, uint256 grossWei) returns()
+func (_Ledger *LedgerTransactor) LockForJob(opts *bind.TransactOpts, worker common.Address, publisher common.Address, jobId [32]byte, stakeWei *big.Int, grossWei *big.Int) (*types.Transaction, error) {
+	return _Ledger.contract.Transact(opts, "lockForJob", worker, publisher, jobId, stakeWei, grossWei)
 }
 
-// LockForJob is a paid mutator transaction binding the contract method 0xf3a4c353.
+// LockForJob is a paid mutator transaction binding the contract method 0xf455c468.
 //
-// Solidity: function lockForJob(address node, bytes32 jobId, uint256 weiAmount) returns()
-func (_Ledger *LedgerSession) LockForJob(node common.Address, jobId [32]byte, weiAmount *big.Int) (*types.Transaction, error) {
-	return _Ledger.Contract.LockForJob(&_Ledger.TransactOpts, node, jobId, weiAmount)
+// Solidity: function lockForJob(address worker, address publisher, bytes32 jobId, uint256 stakeWei, uint256 grossWei) returns()
+func (_Ledger *LedgerSession) LockForJob(worker common.Address, publisher common.Address, jobId [32]byte, stakeWei *big.Int, grossWei *big.Int) (*types.Transaction, error) {
+	return _Ledger.Contract.LockForJob(&_Ledger.TransactOpts, worker, publisher, jobId, stakeWei, grossWei)
 }
 
-// LockForJob is a paid mutator transaction binding the contract method 0xf3a4c353.
+// LockForJob is a paid mutator transaction binding the contract method 0xf455c468.
 //
-// Solidity: function lockForJob(address node, bytes32 jobId, uint256 weiAmount) returns()
-func (_Ledger *LedgerTransactorSession) LockForJob(node common.Address, jobId [32]byte, weiAmount *big.Int) (*types.Transaction, error) {
-	return _Ledger.Contract.LockForJob(&_Ledger.TransactOpts, node, jobId, weiAmount)
+// Solidity: function lockForJob(address worker, address publisher, bytes32 jobId, uint256 stakeWei, uint256 grossWei) returns()
+func (_Ledger *LedgerTransactorSession) LockForJob(worker common.Address, publisher common.Address, jobId [32]byte, stakeWei *big.Int, grossWei *big.Int) (*types.Transaction, error) {
+	return _Ledger.Contract.LockForJob(&_Ledger.TransactOpts, worker, publisher, jobId, stakeWei, grossWei)
 }
 
 // PayoutFromReserve is a paid mutator transaction binding the contract method 0x6f664945.
@@ -373,44 +914,86 @@ func (_Ledger *LedgerTransactorSession) PayoutFromReserve(to common.Address, wei
 
 // ReleaseFromJob is a paid mutator transaction binding the contract method 0x8b674a62.
 //
-// Solidity: function releaseFromJob(bytes32 jobId, uint16 slashFractionBps) returns(uint256 slashed, uint256 returned)
+// Solidity: function releaseFromJob(bytes32 jobId, uint16 slashFractionBps) returns(uint256 slashedStake, uint256 returnedStake)
 func (_Ledger *LedgerTransactor) ReleaseFromJob(opts *bind.TransactOpts, jobId [32]byte, slashFractionBps uint16) (*types.Transaction, error) {
 	return _Ledger.contract.Transact(opts, "releaseFromJob", jobId, slashFractionBps)
 }
 
 // ReleaseFromJob is a paid mutator transaction binding the contract method 0x8b674a62.
 //
-// Solidity: function releaseFromJob(bytes32 jobId, uint16 slashFractionBps) returns(uint256 slashed, uint256 returned)
+// Solidity: function releaseFromJob(bytes32 jobId, uint16 slashFractionBps) returns(uint256 slashedStake, uint256 returnedStake)
 func (_Ledger *LedgerSession) ReleaseFromJob(jobId [32]byte, slashFractionBps uint16) (*types.Transaction, error) {
 	return _Ledger.Contract.ReleaseFromJob(&_Ledger.TransactOpts, jobId, slashFractionBps)
 }
 
 // ReleaseFromJob is a paid mutator transaction binding the contract method 0x8b674a62.
 //
-// Solidity: function releaseFromJob(bytes32 jobId, uint16 slashFractionBps) returns(uint256 slashed, uint256 returned)
+// Solidity: function releaseFromJob(bytes32 jobId, uint16 slashFractionBps) returns(uint256 slashedStake, uint256 returnedStake)
 func (_Ledger *LedgerTransactorSession) ReleaseFromJob(jobId [32]byte, slashFractionBps uint16) (*types.Transaction, error) {
 	return _Ledger.Contract.ReleaseFromJob(&_Ledger.TransactOpts, jobId, slashFractionBps)
 }
 
-// SettleJob is a paid mutator transaction binding the contract method 0x73cd1d37.
+// RenounceRole is a paid mutator transaction binding the contract method 0x36568abe.
 //
-// Solidity: function settleJob(bytes32 jobId, address worker, uint256 grossWei, uint16 poolTaxBps) returns(uint256 paidWei)
-func (_Ledger *LedgerTransactor) SettleJob(opts *bind.TransactOpts, jobId [32]byte, worker common.Address, grossWei *big.Int, poolTaxBps uint16) (*types.Transaction, error) {
-	return _Ledger.contract.Transact(opts, "settleJob", jobId, worker, grossWei, poolTaxBps)
+// Solidity: function renounceRole(bytes32 role, address callerConfirmation) returns()
+func (_Ledger *LedgerTransactor) RenounceRole(opts *bind.TransactOpts, role [32]byte, callerConfirmation common.Address) (*types.Transaction, error) {
+	return _Ledger.contract.Transact(opts, "renounceRole", role, callerConfirmation)
 }
 
-// SettleJob is a paid mutator transaction binding the contract method 0x73cd1d37.
+// RenounceRole is a paid mutator transaction binding the contract method 0x36568abe.
 //
-// Solidity: function settleJob(bytes32 jobId, address worker, uint256 grossWei, uint16 poolTaxBps) returns(uint256 paidWei)
-func (_Ledger *LedgerSession) SettleJob(jobId [32]byte, worker common.Address, grossWei *big.Int, poolTaxBps uint16) (*types.Transaction, error) {
-	return _Ledger.Contract.SettleJob(&_Ledger.TransactOpts, jobId, worker, grossWei, poolTaxBps)
+// Solidity: function renounceRole(bytes32 role, address callerConfirmation) returns()
+func (_Ledger *LedgerSession) RenounceRole(role [32]byte, callerConfirmation common.Address) (*types.Transaction, error) {
+	return _Ledger.Contract.RenounceRole(&_Ledger.TransactOpts, role, callerConfirmation)
 }
 
-// SettleJob is a paid mutator transaction binding the contract method 0x73cd1d37.
+// RenounceRole is a paid mutator transaction binding the contract method 0x36568abe.
 //
-// Solidity: function settleJob(bytes32 jobId, address worker, uint256 grossWei, uint16 poolTaxBps) returns(uint256 paidWei)
-func (_Ledger *LedgerTransactorSession) SettleJob(jobId [32]byte, worker common.Address, grossWei *big.Int, poolTaxBps uint16) (*types.Transaction, error) {
-	return _Ledger.Contract.SettleJob(&_Ledger.TransactOpts, jobId, worker, grossWei, poolTaxBps)
+// Solidity: function renounceRole(bytes32 role, address callerConfirmation) returns()
+func (_Ledger *LedgerTransactorSession) RenounceRole(role [32]byte, callerConfirmation common.Address) (*types.Transaction, error) {
+	return _Ledger.Contract.RenounceRole(&_Ledger.TransactOpts, role, callerConfirmation)
+}
+
+// RevokeRole is a paid mutator transaction binding the contract method 0xd547741f.
+//
+// Solidity: function revokeRole(bytes32 role, address account) returns()
+func (_Ledger *LedgerTransactor) RevokeRole(opts *bind.TransactOpts, role [32]byte, account common.Address) (*types.Transaction, error) {
+	return _Ledger.contract.Transact(opts, "revokeRole", role, account)
+}
+
+// RevokeRole is a paid mutator transaction binding the contract method 0xd547741f.
+//
+// Solidity: function revokeRole(bytes32 role, address account) returns()
+func (_Ledger *LedgerSession) RevokeRole(role [32]byte, account common.Address) (*types.Transaction, error) {
+	return _Ledger.Contract.RevokeRole(&_Ledger.TransactOpts, role, account)
+}
+
+// RevokeRole is a paid mutator transaction binding the contract method 0xd547741f.
+//
+// Solidity: function revokeRole(bytes32 role, address account) returns()
+func (_Ledger *LedgerTransactorSession) RevokeRole(role [32]byte, account common.Address) (*types.Transaction, error) {
+	return _Ledger.Contract.RevokeRole(&_Ledger.TransactOpts, role, account)
+}
+
+// SettleJob is a paid mutator transaction binding the contract method 0xe3236740.
+//
+// Solidity: function settleJob(bytes32 jobId, uint16 poolTaxBps) returns(uint256 paidWei)
+func (_Ledger *LedgerTransactor) SettleJob(opts *bind.TransactOpts, jobId [32]byte, poolTaxBps uint16) (*types.Transaction, error) {
+	return _Ledger.contract.Transact(opts, "settleJob", jobId, poolTaxBps)
+}
+
+// SettleJob is a paid mutator transaction binding the contract method 0xe3236740.
+//
+// Solidity: function settleJob(bytes32 jobId, uint16 poolTaxBps) returns(uint256 paidWei)
+func (_Ledger *LedgerSession) SettleJob(jobId [32]byte, poolTaxBps uint16) (*types.Transaction, error) {
+	return _Ledger.Contract.SettleJob(&_Ledger.TransactOpts, jobId, poolTaxBps)
+}
+
+// SettleJob is a paid mutator transaction binding the contract method 0xe3236740.
+//
+// Solidity: function settleJob(bytes32 jobId, uint16 poolTaxBps) returns(uint256 paidWei)
+func (_Ledger *LedgerTransactorSession) SettleJob(jobId [32]byte, poolTaxBps uint16) (*types.Transaction, error) {
+	return _Ledger.Contract.SettleJob(&_Ledger.TransactOpts, jobId, poolTaxBps)
 }
 
 // UpdateNetworkTaxBps is a paid mutator transaction binding the contract method 0xd9f2fd00.
@@ -434,6 +1017,27 @@ func (_Ledger *LedgerTransactorSession) UpdateNetworkTaxBps(newBps uint16) (*typ
 	return _Ledger.Contract.UpdateNetworkTaxBps(&_Ledger.TransactOpts, newBps)
 }
 
+// UpgradeToAndCall is a paid mutator transaction binding the contract method 0x4f1ef286.
+//
+// Solidity: function upgradeToAndCall(address newImplementation, bytes data) payable returns()
+func (_Ledger *LedgerTransactor) UpgradeToAndCall(opts *bind.TransactOpts, newImplementation common.Address, data []byte) (*types.Transaction, error) {
+	return _Ledger.contract.Transact(opts, "upgradeToAndCall", newImplementation, data)
+}
+
+// UpgradeToAndCall is a paid mutator transaction binding the contract method 0x4f1ef286.
+//
+// Solidity: function upgradeToAndCall(address newImplementation, bytes data) payable returns()
+func (_Ledger *LedgerSession) UpgradeToAndCall(newImplementation common.Address, data []byte) (*types.Transaction, error) {
+	return _Ledger.Contract.UpgradeToAndCall(&_Ledger.TransactOpts, newImplementation, data)
+}
+
+// UpgradeToAndCall is a paid mutator transaction binding the contract method 0x4f1ef286.
+//
+// Solidity: function upgradeToAndCall(address newImplementation, bytes data) payable returns()
+func (_Ledger *LedgerTransactorSession) UpgradeToAndCall(newImplementation common.Address, data []byte) (*types.Transaction, error) {
+	return _Ledger.Contract.UpgradeToAndCall(&_Ledger.TransactOpts, newImplementation, data)
+}
+
 // WithdrawStake is a paid mutator transaction binding the contract method 0x25d5971f.
 //
 // Solidity: function withdrawStake(uint256 weiAmount) returns()
@@ -453,6 +1057,140 @@ func (_Ledger *LedgerSession) WithdrawStake(weiAmount *big.Int) (*types.Transact
 // Solidity: function withdrawStake(uint256 weiAmount) returns()
 func (_Ledger *LedgerTransactorSession) WithdrawStake(weiAmount *big.Int) (*types.Transaction, error) {
 	return _Ledger.Contract.WithdrawStake(&_Ledger.TransactOpts, weiAmount)
+}
+
+// LedgerInitializedIterator is returned from FilterInitialized and is used to iterate over the raw logs and unpacked data for Initialized events raised by the Ledger contract.
+type LedgerInitializedIterator struct {
+	Event *LedgerInitialized // Event containing the contract specifics and raw log
+
+	contract *bind.BoundContract // Generic contract to use for unpacking event data
+	event    string              // Event name to use for unpacking event data
+
+	logs chan types.Log        // Log channel receiving the found contract events
+	sub  ethereum.Subscription // Subscription for errors, completion and termination
+	done bool                  // Whether the subscription completed delivering logs
+	fail error                 // Occurred error to stop iteration
+}
+
+// Next advances the iterator to the subsequent event, returning whether there
+// are any more events found. In case of a retrieval or parsing error, false is
+// returned and Error() can be queried for the exact failure.
+func (it *LedgerInitializedIterator) Next() bool {
+	// If the iterator failed, stop iterating
+	if it.fail != nil {
+		return false
+	}
+	// If the iterator completed, deliver directly whatever's available
+	if it.done {
+		select {
+		case log := <-it.logs:
+			it.Event = new(LedgerInitialized)
+			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+				it.fail = err
+				return false
+			}
+			it.Event.Raw = log
+			return true
+
+		default:
+			return false
+		}
+	}
+	// Iterator still in progress, wait for either a data or an error event
+	select {
+	case log := <-it.logs:
+		it.Event = new(LedgerInitialized)
+		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+			it.fail = err
+			return false
+		}
+		it.Event.Raw = log
+		return true
+
+	case err := <-it.sub.Err():
+		it.done = true
+		it.fail = err
+		return it.Next()
+	}
+}
+
+// Error returns any retrieval or parsing error occurred during filtering.
+func (it *LedgerInitializedIterator) Error() error {
+	return it.fail
+}
+
+// Close terminates the iteration process, releasing any pending underlying
+// resources.
+func (it *LedgerInitializedIterator) Close() error {
+	it.sub.Unsubscribe()
+	return nil
+}
+
+// LedgerInitialized represents a Initialized event raised by the Ledger contract.
+type LedgerInitialized struct {
+	Version uint64
+	Raw     types.Log // Blockchain specific contextual infos
+}
+
+// FilterInitialized is a free log retrieval operation binding the contract event 0xc7f505b2f371ae2175ee4913f4499e1f2633a7b5936321eed1cdaeb6115181d2.
+//
+// Solidity: event Initialized(uint64 version)
+func (_Ledger *LedgerFilterer) FilterInitialized(opts *bind.FilterOpts) (*LedgerInitializedIterator, error) {
+
+	logs, sub, err := _Ledger.contract.FilterLogs(opts, "Initialized")
+	if err != nil {
+		return nil, err
+	}
+	return &LedgerInitializedIterator{contract: _Ledger.contract, event: "Initialized", logs: logs, sub: sub}, nil
+}
+
+// WatchInitialized is a free log subscription operation binding the contract event 0xc7f505b2f371ae2175ee4913f4499e1f2633a7b5936321eed1cdaeb6115181d2.
+//
+// Solidity: event Initialized(uint64 version)
+func (_Ledger *LedgerFilterer) WatchInitialized(opts *bind.WatchOpts, sink chan<- *LedgerInitialized) (event.Subscription, error) {
+
+	logs, sub, err := _Ledger.contract.WatchLogs(opts, "Initialized")
+	if err != nil {
+		return nil, err
+	}
+	return event.NewSubscription(func(quit <-chan struct{}) error {
+		defer sub.Unsubscribe()
+		for {
+			select {
+			case log := <-logs:
+				// New log arrived, parse the event and forward to the user
+				event := new(LedgerInitialized)
+				if err := _Ledger.contract.UnpackLog(event, "Initialized", log); err != nil {
+					return err
+				}
+				event.Raw = log
+
+				select {
+				case sink <- event:
+				case err := <-sub.Err():
+					return err
+				case <-quit:
+					return nil
+				}
+			case err := <-sub.Err():
+				return err
+			case <-quit:
+				return nil
+			}
+		}
+	}), nil
+}
+
+// ParseInitialized is a log parse operation binding the contract event 0xc7f505b2f371ae2175ee4913f4499e1f2633a7b5936321eed1cdaeb6115181d2.
+//
+// Solidity: event Initialized(uint64 version)
+func (_Ledger *LedgerFilterer) ParseInitialized(log types.Log) (*LedgerInitialized, error) {
+	event := new(LedgerInitialized)
+	if err := _Ledger.contract.UnpackLog(event, "Initialized", log); err != nil {
+		return nil, err
+	}
+	event.Raw = log
+	return event, nil
 }
 
 // LedgerJobSettledIterator is returned from FilterJobSettled and is used to iterate over the raw logs and unpacked data for JobSettled events raised by the Ledger contract.
@@ -681,14 +1419,14 @@ func (it *LedgerJobSlashedIterator) Close() error {
 // LedgerJobSlashed represents a JobSlashed event raised by the Ledger contract.
 type LedgerJobSlashed struct {
 	JobId            [32]byte
-	SlashedWei       *big.Int
+	SlashedStakeWei  *big.Int
 	SlashFractionBps uint16
 	Raw              types.Log // Blockchain specific contextual infos
 }
 
 // FilterJobSlashed is a free log retrieval operation binding the contract event 0xd8fc58b7aeb799741cc08ad727c5502236dd41d3950518d6e14dfba3789d6f66.
 //
-// Solidity: event JobSlashed(bytes32 indexed jobId, uint256 slashedWei, uint16 slashFractionBps)
+// Solidity: event JobSlashed(bytes32 indexed jobId, uint256 slashedStakeWei, uint16 slashFractionBps)
 func (_Ledger *LedgerFilterer) FilterJobSlashed(opts *bind.FilterOpts, jobId [][32]byte) (*LedgerJobSlashedIterator, error) {
 
 	var jobIdRule []interface{}
@@ -705,7 +1443,7 @@ func (_Ledger *LedgerFilterer) FilterJobSlashed(opts *bind.FilterOpts, jobId [][
 
 // WatchJobSlashed is a free log subscription operation binding the contract event 0xd8fc58b7aeb799741cc08ad727c5502236dd41d3950518d6e14dfba3789d6f66.
 //
-// Solidity: event JobSlashed(bytes32 indexed jobId, uint256 slashedWei, uint16 slashFractionBps)
+// Solidity: event JobSlashed(bytes32 indexed jobId, uint256 slashedStakeWei, uint16 slashFractionBps)
 func (_Ledger *LedgerFilterer) WatchJobSlashed(opts *bind.WatchOpts, sink chan<- *LedgerJobSlashed, jobId [][32]byte) (event.Subscription, error) {
 
 	var jobIdRule []interface{}
@@ -747,10 +1485,145 @@ func (_Ledger *LedgerFilterer) WatchJobSlashed(opts *bind.WatchOpts, sink chan<-
 
 // ParseJobSlashed is a log parse operation binding the contract event 0xd8fc58b7aeb799741cc08ad727c5502236dd41d3950518d6e14dfba3789d6f66.
 //
-// Solidity: event JobSlashed(bytes32 indexed jobId, uint256 slashedWei, uint16 slashFractionBps)
+// Solidity: event JobSlashed(bytes32 indexed jobId, uint256 slashedStakeWei, uint16 slashFractionBps)
 func (_Ledger *LedgerFilterer) ParseJobSlashed(log types.Log) (*LedgerJobSlashed, error) {
 	event := new(LedgerJobSlashed)
 	if err := _Ledger.contract.UnpackLog(event, "JobSlashed", log); err != nil {
+		return nil, err
+	}
+	event.Raw = log
+	return event, nil
+}
+
+// LedgerNetworkTaxUpdatedIterator is returned from FilterNetworkTaxUpdated and is used to iterate over the raw logs and unpacked data for NetworkTaxUpdated events raised by the Ledger contract.
+type LedgerNetworkTaxUpdatedIterator struct {
+	Event *LedgerNetworkTaxUpdated // Event containing the contract specifics and raw log
+
+	contract *bind.BoundContract // Generic contract to use for unpacking event data
+	event    string              // Event name to use for unpacking event data
+
+	logs chan types.Log        // Log channel receiving the found contract events
+	sub  ethereum.Subscription // Subscription for errors, completion and termination
+	done bool                  // Whether the subscription completed delivering logs
+	fail error                 // Occurred error to stop iteration
+}
+
+// Next advances the iterator to the subsequent event, returning whether there
+// are any more events found. In case of a retrieval or parsing error, false is
+// returned and Error() can be queried for the exact failure.
+func (it *LedgerNetworkTaxUpdatedIterator) Next() bool {
+	// If the iterator failed, stop iterating
+	if it.fail != nil {
+		return false
+	}
+	// If the iterator completed, deliver directly whatever's available
+	if it.done {
+		select {
+		case log := <-it.logs:
+			it.Event = new(LedgerNetworkTaxUpdated)
+			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+				it.fail = err
+				return false
+			}
+			it.Event.Raw = log
+			return true
+
+		default:
+			return false
+		}
+	}
+	// Iterator still in progress, wait for either a data or an error event
+	select {
+	case log := <-it.logs:
+		it.Event = new(LedgerNetworkTaxUpdated)
+		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+			it.fail = err
+			return false
+		}
+		it.Event.Raw = log
+		return true
+
+	case err := <-it.sub.Err():
+		it.done = true
+		it.fail = err
+		return it.Next()
+	}
+}
+
+// Error returns any retrieval or parsing error occurred during filtering.
+func (it *LedgerNetworkTaxUpdatedIterator) Error() error {
+	return it.fail
+}
+
+// Close terminates the iteration process, releasing any pending underlying
+// resources.
+func (it *LedgerNetworkTaxUpdatedIterator) Close() error {
+	it.sub.Unsubscribe()
+	return nil
+}
+
+// LedgerNetworkTaxUpdated represents a NetworkTaxUpdated event raised by the Ledger contract.
+type LedgerNetworkTaxUpdated struct {
+	OldBps uint16
+	NewBps uint16
+	Raw    types.Log // Blockchain specific contextual infos
+}
+
+// FilterNetworkTaxUpdated is a free log retrieval operation binding the contract event 0xdbab5a3bb32fa5556597114380e74ad355084691c8df622b9dd179bf774e9dd8.
+//
+// Solidity: event NetworkTaxUpdated(uint16 oldBps, uint16 newBps)
+func (_Ledger *LedgerFilterer) FilterNetworkTaxUpdated(opts *bind.FilterOpts) (*LedgerNetworkTaxUpdatedIterator, error) {
+
+	logs, sub, err := _Ledger.contract.FilterLogs(opts, "NetworkTaxUpdated")
+	if err != nil {
+		return nil, err
+	}
+	return &LedgerNetworkTaxUpdatedIterator{contract: _Ledger.contract, event: "NetworkTaxUpdated", logs: logs, sub: sub}, nil
+}
+
+// WatchNetworkTaxUpdated is a free log subscription operation binding the contract event 0xdbab5a3bb32fa5556597114380e74ad355084691c8df622b9dd179bf774e9dd8.
+//
+// Solidity: event NetworkTaxUpdated(uint16 oldBps, uint16 newBps)
+func (_Ledger *LedgerFilterer) WatchNetworkTaxUpdated(opts *bind.WatchOpts, sink chan<- *LedgerNetworkTaxUpdated) (event.Subscription, error) {
+
+	logs, sub, err := _Ledger.contract.WatchLogs(opts, "NetworkTaxUpdated")
+	if err != nil {
+		return nil, err
+	}
+	return event.NewSubscription(func(quit <-chan struct{}) error {
+		defer sub.Unsubscribe()
+		for {
+			select {
+			case log := <-logs:
+				// New log arrived, parse the event and forward to the user
+				event := new(LedgerNetworkTaxUpdated)
+				if err := _Ledger.contract.UnpackLog(event, "NetworkTaxUpdated", log); err != nil {
+					return err
+				}
+				event.Raw = log
+
+				select {
+				case sink <- event:
+				case err := <-sub.Err():
+					return err
+				case <-quit:
+					return nil
+				}
+			case err := <-sub.Err():
+				return err
+			case <-quit:
+				return nil
+			}
+		}
+	}), nil
+}
+
+// ParseNetworkTaxUpdated is a log parse operation binding the contract event 0xdbab5a3bb32fa5556597114380e74ad355084691c8df622b9dd179bf774e9dd8.
+//
+// Solidity: event NetworkTaxUpdated(uint16 oldBps, uint16 newBps)
+func (_Ledger *LedgerFilterer) ParseNetworkTaxUpdated(log types.Log) (*LedgerNetworkTaxUpdated, error) {
+	event := new(LedgerNetworkTaxUpdated)
+	if err := _Ledger.contract.UnpackLog(event, "NetworkTaxUpdated", log); err != nil {
 		return nil, err
 	}
 	event.Raw = log
@@ -897,6 +1770,492 @@ func (_Ledger *LedgerFilterer) WatchReservePayout(opts *bind.WatchOpts, sink cha
 func (_Ledger *LedgerFilterer) ParseReservePayout(log types.Log) (*LedgerReservePayout, error) {
 	event := new(LedgerReservePayout)
 	if err := _Ledger.contract.UnpackLog(event, "ReservePayout", log); err != nil {
+		return nil, err
+	}
+	event.Raw = log
+	return event, nil
+}
+
+// LedgerRoleAdminChangedIterator is returned from FilterRoleAdminChanged and is used to iterate over the raw logs and unpacked data for RoleAdminChanged events raised by the Ledger contract.
+type LedgerRoleAdminChangedIterator struct {
+	Event *LedgerRoleAdminChanged // Event containing the contract specifics and raw log
+
+	contract *bind.BoundContract // Generic contract to use for unpacking event data
+	event    string              // Event name to use for unpacking event data
+
+	logs chan types.Log        // Log channel receiving the found contract events
+	sub  ethereum.Subscription // Subscription for errors, completion and termination
+	done bool                  // Whether the subscription completed delivering logs
+	fail error                 // Occurred error to stop iteration
+}
+
+// Next advances the iterator to the subsequent event, returning whether there
+// are any more events found. In case of a retrieval or parsing error, false is
+// returned and Error() can be queried for the exact failure.
+func (it *LedgerRoleAdminChangedIterator) Next() bool {
+	// If the iterator failed, stop iterating
+	if it.fail != nil {
+		return false
+	}
+	// If the iterator completed, deliver directly whatever's available
+	if it.done {
+		select {
+		case log := <-it.logs:
+			it.Event = new(LedgerRoleAdminChanged)
+			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+				it.fail = err
+				return false
+			}
+			it.Event.Raw = log
+			return true
+
+		default:
+			return false
+		}
+	}
+	// Iterator still in progress, wait for either a data or an error event
+	select {
+	case log := <-it.logs:
+		it.Event = new(LedgerRoleAdminChanged)
+		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+			it.fail = err
+			return false
+		}
+		it.Event.Raw = log
+		return true
+
+	case err := <-it.sub.Err():
+		it.done = true
+		it.fail = err
+		return it.Next()
+	}
+}
+
+// Error returns any retrieval or parsing error occurred during filtering.
+func (it *LedgerRoleAdminChangedIterator) Error() error {
+	return it.fail
+}
+
+// Close terminates the iteration process, releasing any pending underlying
+// resources.
+func (it *LedgerRoleAdminChangedIterator) Close() error {
+	it.sub.Unsubscribe()
+	return nil
+}
+
+// LedgerRoleAdminChanged represents a RoleAdminChanged event raised by the Ledger contract.
+type LedgerRoleAdminChanged struct {
+	Role              [32]byte
+	PreviousAdminRole [32]byte
+	NewAdminRole      [32]byte
+	Raw               types.Log // Blockchain specific contextual infos
+}
+
+// FilterRoleAdminChanged is a free log retrieval operation binding the contract event 0xbd79b86ffe0ab8e8776151514217cd7cacd52c909f66475c3af44e129f0b00ff.
+//
+// Solidity: event RoleAdminChanged(bytes32 indexed role, bytes32 indexed previousAdminRole, bytes32 indexed newAdminRole)
+func (_Ledger *LedgerFilterer) FilterRoleAdminChanged(opts *bind.FilterOpts, role [][32]byte, previousAdminRole [][32]byte, newAdminRole [][32]byte) (*LedgerRoleAdminChangedIterator, error) {
+
+	var roleRule []interface{}
+	for _, roleItem := range role {
+		roleRule = append(roleRule, roleItem)
+	}
+	var previousAdminRoleRule []interface{}
+	for _, previousAdminRoleItem := range previousAdminRole {
+		previousAdminRoleRule = append(previousAdminRoleRule, previousAdminRoleItem)
+	}
+	var newAdminRoleRule []interface{}
+	for _, newAdminRoleItem := range newAdminRole {
+		newAdminRoleRule = append(newAdminRoleRule, newAdminRoleItem)
+	}
+
+	logs, sub, err := _Ledger.contract.FilterLogs(opts, "RoleAdminChanged", roleRule, previousAdminRoleRule, newAdminRoleRule)
+	if err != nil {
+		return nil, err
+	}
+	return &LedgerRoleAdminChangedIterator{contract: _Ledger.contract, event: "RoleAdminChanged", logs: logs, sub: sub}, nil
+}
+
+// WatchRoleAdminChanged is a free log subscription operation binding the contract event 0xbd79b86ffe0ab8e8776151514217cd7cacd52c909f66475c3af44e129f0b00ff.
+//
+// Solidity: event RoleAdminChanged(bytes32 indexed role, bytes32 indexed previousAdminRole, bytes32 indexed newAdminRole)
+func (_Ledger *LedgerFilterer) WatchRoleAdminChanged(opts *bind.WatchOpts, sink chan<- *LedgerRoleAdminChanged, role [][32]byte, previousAdminRole [][32]byte, newAdminRole [][32]byte) (event.Subscription, error) {
+
+	var roleRule []interface{}
+	for _, roleItem := range role {
+		roleRule = append(roleRule, roleItem)
+	}
+	var previousAdminRoleRule []interface{}
+	for _, previousAdminRoleItem := range previousAdminRole {
+		previousAdminRoleRule = append(previousAdminRoleRule, previousAdminRoleItem)
+	}
+	var newAdminRoleRule []interface{}
+	for _, newAdminRoleItem := range newAdminRole {
+		newAdminRoleRule = append(newAdminRoleRule, newAdminRoleItem)
+	}
+
+	logs, sub, err := _Ledger.contract.WatchLogs(opts, "RoleAdminChanged", roleRule, previousAdminRoleRule, newAdminRoleRule)
+	if err != nil {
+		return nil, err
+	}
+	return event.NewSubscription(func(quit <-chan struct{}) error {
+		defer sub.Unsubscribe()
+		for {
+			select {
+			case log := <-logs:
+				// New log arrived, parse the event and forward to the user
+				event := new(LedgerRoleAdminChanged)
+				if err := _Ledger.contract.UnpackLog(event, "RoleAdminChanged", log); err != nil {
+					return err
+				}
+				event.Raw = log
+
+				select {
+				case sink <- event:
+				case err := <-sub.Err():
+					return err
+				case <-quit:
+					return nil
+				}
+			case err := <-sub.Err():
+				return err
+			case <-quit:
+				return nil
+			}
+		}
+	}), nil
+}
+
+// ParseRoleAdminChanged is a log parse operation binding the contract event 0xbd79b86ffe0ab8e8776151514217cd7cacd52c909f66475c3af44e129f0b00ff.
+//
+// Solidity: event RoleAdminChanged(bytes32 indexed role, bytes32 indexed previousAdminRole, bytes32 indexed newAdminRole)
+func (_Ledger *LedgerFilterer) ParseRoleAdminChanged(log types.Log) (*LedgerRoleAdminChanged, error) {
+	event := new(LedgerRoleAdminChanged)
+	if err := _Ledger.contract.UnpackLog(event, "RoleAdminChanged", log); err != nil {
+		return nil, err
+	}
+	event.Raw = log
+	return event, nil
+}
+
+// LedgerRoleGrantedIterator is returned from FilterRoleGranted and is used to iterate over the raw logs and unpacked data for RoleGranted events raised by the Ledger contract.
+type LedgerRoleGrantedIterator struct {
+	Event *LedgerRoleGranted // Event containing the contract specifics and raw log
+
+	contract *bind.BoundContract // Generic contract to use for unpacking event data
+	event    string              // Event name to use for unpacking event data
+
+	logs chan types.Log        // Log channel receiving the found contract events
+	sub  ethereum.Subscription // Subscription for errors, completion and termination
+	done bool                  // Whether the subscription completed delivering logs
+	fail error                 // Occurred error to stop iteration
+}
+
+// Next advances the iterator to the subsequent event, returning whether there
+// are any more events found. In case of a retrieval or parsing error, false is
+// returned and Error() can be queried for the exact failure.
+func (it *LedgerRoleGrantedIterator) Next() bool {
+	// If the iterator failed, stop iterating
+	if it.fail != nil {
+		return false
+	}
+	// If the iterator completed, deliver directly whatever's available
+	if it.done {
+		select {
+		case log := <-it.logs:
+			it.Event = new(LedgerRoleGranted)
+			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+				it.fail = err
+				return false
+			}
+			it.Event.Raw = log
+			return true
+
+		default:
+			return false
+		}
+	}
+	// Iterator still in progress, wait for either a data or an error event
+	select {
+	case log := <-it.logs:
+		it.Event = new(LedgerRoleGranted)
+		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+			it.fail = err
+			return false
+		}
+		it.Event.Raw = log
+		return true
+
+	case err := <-it.sub.Err():
+		it.done = true
+		it.fail = err
+		return it.Next()
+	}
+}
+
+// Error returns any retrieval or parsing error occurred during filtering.
+func (it *LedgerRoleGrantedIterator) Error() error {
+	return it.fail
+}
+
+// Close terminates the iteration process, releasing any pending underlying
+// resources.
+func (it *LedgerRoleGrantedIterator) Close() error {
+	it.sub.Unsubscribe()
+	return nil
+}
+
+// LedgerRoleGranted represents a RoleGranted event raised by the Ledger contract.
+type LedgerRoleGranted struct {
+	Role    [32]byte
+	Account common.Address
+	Sender  common.Address
+	Raw     types.Log // Blockchain specific contextual infos
+}
+
+// FilterRoleGranted is a free log retrieval operation binding the contract event 0x2f8788117e7eff1d82e926ec794901d17c78024a50270940304540a733656f0d.
+//
+// Solidity: event RoleGranted(bytes32 indexed role, address indexed account, address indexed sender)
+func (_Ledger *LedgerFilterer) FilterRoleGranted(opts *bind.FilterOpts, role [][32]byte, account []common.Address, sender []common.Address) (*LedgerRoleGrantedIterator, error) {
+
+	var roleRule []interface{}
+	for _, roleItem := range role {
+		roleRule = append(roleRule, roleItem)
+	}
+	var accountRule []interface{}
+	for _, accountItem := range account {
+		accountRule = append(accountRule, accountItem)
+	}
+	var senderRule []interface{}
+	for _, senderItem := range sender {
+		senderRule = append(senderRule, senderItem)
+	}
+
+	logs, sub, err := _Ledger.contract.FilterLogs(opts, "RoleGranted", roleRule, accountRule, senderRule)
+	if err != nil {
+		return nil, err
+	}
+	return &LedgerRoleGrantedIterator{contract: _Ledger.contract, event: "RoleGranted", logs: logs, sub: sub}, nil
+}
+
+// WatchRoleGranted is a free log subscription operation binding the contract event 0x2f8788117e7eff1d82e926ec794901d17c78024a50270940304540a733656f0d.
+//
+// Solidity: event RoleGranted(bytes32 indexed role, address indexed account, address indexed sender)
+func (_Ledger *LedgerFilterer) WatchRoleGranted(opts *bind.WatchOpts, sink chan<- *LedgerRoleGranted, role [][32]byte, account []common.Address, sender []common.Address) (event.Subscription, error) {
+
+	var roleRule []interface{}
+	for _, roleItem := range role {
+		roleRule = append(roleRule, roleItem)
+	}
+	var accountRule []interface{}
+	for _, accountItem := range account {
+		accountRule = append(accountRule, accountItem)
+	}
+	var senderRule []interface{}
+	for _, senderItem := range sender {
+		senderRule = append(senderRule, senderItem)
+	}
+
+	logs, sub, err := _Ledger.contract.WatchLogs(opts, "RoleGranted", roleRule, accountRule, senderRule)
+	if err != nil {
+		return nil, err
+	}
+	return event.NewSubscription(func(quit <-chan struct{}) error {
+		defer sub.Unsubscribe()
+		for {
+			select {
+			case log := <-logs:
+				// New log arrived, parse the event and forward to the user
+				event := new(LedgerRoleGranted)
+				if err := _Ledger.contract.UnpackLog(event, "RoleGranted", log); err != nil {
+					return err
+				}
+				event.Raw = log
+
+				select {
+				case sink <- event:
+				case err := <-sub.Err():
+					return err
+				case <-quit:
+					return nil
+				}
+			case err := <-sub.Err():
+				return err
+			case <-quit:
+				return nil
+			}
+		}
+	}), nil
+}
+
+// ParseRoleGranted is a log parse operation binding the contract event 0x2f8788117e7eff1d82e926ec794901d17c78024a50270940304540a733656f0d.
+//
+// Solidity: event RoleGranted(bytes32 indexed role, address indexed account, address indexed sender)
+func (_Ledger *LedgerFilterer) ParseRoleGranted(log types.Log) (*LedgerRoleGranted, error) {
+	event := new(LedgerRoleGranted)
+	if err := _Ledger.contract.UnpackLog(event, "RoleGranted", log); err != nil {
+		return nil, err
+	}
+	event.Raw = log
+	return event, nil
+}
+
+// LedgerRoleRevokedIterator is returned from FilterRoleRevoked and is used to iterate over the raw logs and unpacked data for RoleRevoked events raised by the Ledger contract.
+type LedgerRoleRevokedIterator struct {
+	Event *LedgerRoleRevoked // Event containing the contract specifics and raw log
+
+	contract *bind.BoundContract // Generic contract to use for unpacking event data
+	event    string              // Event name to use for unpacking event data
+
+	logs chan types.Log        // Log channel receiving the found contract events
+	sub  ethereum.Subscription // Subscription for errors, completion and termination
+	done bool                  // Whether the subscription completed delivering logs
+	fail error                 // Occurred error to stop iteration
+}
+
+// Next advances the iterator to the subsequent event, returning whether there
+// are any more events found. In case of a retrieval or parsing error, false is
+// returned and Error() can be queried for the exact failure.
+func (it *LedgerRoleRevokedIterator) Next() bool {
+	// If the iterator failed, stop iterating
+	if it.fail != nil {
+		return false
+	}
+	// If the iterator completed, deliver directly whatever's available
+	if it.done {
+		select {
+		case log := <-it.logs:
+			it.Event = new(LedgerRoleRevoked)
+			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+				it.fail = err
+				return false
+			}
+			it.Event.Raw = log
+			return true
+
+		default:
+			return false
+		}
+	}
+	// Iterator still in progress, wait for either a data or an error event
+	select {
+	case log := <-it.logs:
+		it.Event = new(LedgerRoleRevoked)
+		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+			it.fail = err
+			return false
+		}
+		it.Event.Raw = log
+		return true
+
+	case err := <-it.sub.Err():
+		it.done = true
+		it.fail = err
+		return it.Next()
+	}
+}
+
+// Error returns any retrieval or parsing error occurred during filtering.
+func (it *LedgerRoleRevokedIterator) Error() error {
+	return it.fail
+}
+
+// Close terminates the iteration process, releasing any pending underlying
+// resources.
+func (it *LedgerRoleRevokedIterator) Close() error {
+	it.sub.Unsubscribe()
+	return nil
+}
+
+// LedgerRoleRevoked represents a RoleRevoked event raised by the Ledger contract.
+type LedgerRoleRevoked struct {
+	Role    [32]byte
+	Account common.Address
+	Sender  common.Address
+	Raw     types.Log // Blockchain specific contextual infos
+}
+
+// FilterRoleRevoked is a free log retrieval operation binding the contract event 0xf6391f5c32d9c69d2a47ea670b442974b53935d1edc7fd64eb21e047a839171b.
+//
+// Solidity: event RoleRevoked(bytes32 indexed role, address indexed account, address indexed sender)
+func (_Ledger *LedgerFilterer) FilterRoleRevoked(opts *bind.FilterOpts, role [][32]byte, account []common.Address, sender []common.Address) (*LedgerRoleRevokedIterator, error) {
+
+	var roleRule []interface{}
+	for _, roleItem := range role {
+		roleRule = append(roleRule, roleItem)
+	}
+	var accountRule []interface{}
+	for _, accountItem := range account {
+		accountRule = append(accountRule, accountItem)
+	}
+	var senderRule []interface{}
+	for _, senderItem := range sender {
+		senderRule = append(senderRule, senderItem)
+	}
+
+	logs, sub, err := _Ledger.contract.FilterLogs(opts, "RoleRevoked", roleRule, accountRule, senderRule)
+	if err != nil {
+		return nil, err
+	}
+	return &LedgerRoleRevokedIterator{contract: _Ledger.contract, event: "RoleRevoked", logs: logs, sub: sub}, nil
+}
+
+// WatchRoleRevoked is a free log subscription operation binding the contract event 0xf6391f5c32d9c69d2a47ea670b442974b53935d1edc7fd64eb21e047a839171b.
+//
+// Solidity: event RoleRevoked(bytes32 indexed role, address indexed account, address indexed sender)
+func (_Ledger *LedgerFilterer) WatchRoleRevoked(opts *bind.WatchOpts, sink chan<- *LedgerRoleRevoked, role [][32]byte, account []common.Address, sender []common.Address) (event.Subscription, error) {
+
+	var roleRule []interface{}
+	for _, roleItem := range role {
+		roleRule = append(roleRule, roleItem)
+	}
+	var accountRule []interface{}
+	for _, accountItem := range account {
+		accountRule = append(accountRule, accountItem)
+	}
+	var senderRule []interface{}
+	for _, senderItem := range sender {
+		senderRule = append(senderRule, senderItem)
+	}
+
+	logs, sub, err := _Ledger.contract.WatchLogs(opts, "RoleRevoked", roleRule, accountRule, senderRule)
+	if err != nil {
+		return nil, err
+	}
+	return event.NewSubscription(func(quit <-chan struct{}) error {
+		defer sub.Unsubscribe()
+		for {
+			select {
+			case log := <-logs:
+				// New log arrived, parse the event and forward to the user
+				event := new(LedgerRoleRevoked)
+				if err := _Ledger.contract.UnpackLog(event, "RoleRevoked", log); err != nil {
+					return err
+				}
+				event.Raw = log
+
+				select {
+				case sink <- event:
+				case err := <-sub.Err():
+					return err
+				case <-quit:
+					return nil
+				}
+			case err := <-sub.Err():
+				return err
+			case <-quit:
+				return nil
+			}
+		}
+	}), nil
+}
+
+// ParseRoleRevoked is a log parse operation binding the contract event 0xf6391f5c32d9c69d2a47ea670b442974b53935d1edc7fd64eb21e047a839171b.
+//
+// Solidity: event RoleRevoked(bytes32 indexed role, address indexed account, address indexed sender)
+func (_Ledger *LedgerFilterer) ParseRoleRevoked(log types.Log) (*LedgerRoleRevoked, error) {
+	event := new(LedgerRoleRevoked)
+	if err := _Ledger.contract.UnpackLog(event, "RoleRevoked", log); err != nil {
 		return nil, err
 	}
 	event.Raw = log
@@ -1117,48 +2476,58 @@ func (it *LedgerStakeLockedIterator) Close() error {
 
 // LedgerStakeLocked represents a StakeLocked event raised by the Ledger contract.
 type LedgerStakeLocked struct {
-	Node      common.Address
 	JobId     [32]byte
-	WeiAmount *big.Int
+	Worker    common.Address
+	Publisher common.Address
+	StakeWei  *big.Int
+	GrossWei  *big.Int
 	Raw       types.Log // Blockchain specific contextual infos
 }
 
-// FilterStakeLocked is a free log retrieval operation binding the contract event 0xff88c0639dfd5805c28287efa83ab295ba188cb063cce13f32ee627dd07b50f0.
+// FilterStakeLocked is a free log retrieval operation binding the contract event 0x4378d884b94a9cc72465dcdec90853ba143a8d5ec9c245d8b62084e6a9d4c073.
 //
-// Solidity: event StakeLocked(address indexed node, bytes32 indexed jobId, uint256 weiAmount)
-func (_Ledger *LedgerFilterer) FilterStakeLocked(opts *bind.FilterOpts, node []common.Address, jobId [][32]byte) (*LedgerStakeLockedIterator, error) {
+// Solidity: event StakeLocked(bytes32 indexed jobId, address indexed worker, address indexed publisher, uint256 stakeWei, uint256 grossWei)
+func (_Ledger *LedgerFilterer) FilterStakeLocked(opts *bind.FilterOpts, jobId [][32]byte, worker []common.Address, publisher []common.Address) (*LedgerStakeLockedIterator, error) {
 
-	var nodeRule []interface{}
-	for _, nodeItem := range node {
-		nodeRule = append(nodeRule, nodeItem)
-	}
 	var jobIdRule []interface{}
 	for _, jobIdItem := range jobId {
 		jobIdRule = append(jobIdRule, jobIdItem)
 	}
+	var workerRule []interface{}
+	for _, workerItem := range worker {
+		workerRule = append(workerRule, workerItem)
+	}
+	var publisherRule []interface{}
+	for _, publisherItem := range publisher {
+		publisherRule = append(publisherRule, publisherItem)
+	}
 
-	logs, sub, err := _Ledger.contract.FilterLogs(opts, "StakeLocked", nodeRule, jobIdRule)
+	logs, sub, err := _Ledger.contract.FilterLogs(opts, "StakeLocked", jobIdRule, workerRule, publisherRule)
 	if err != nil {
 		return nil, err
 	}
 	return &LedgerStakeLockedIterator{contract: _Ledger.contract, event: "StakeLocked", logs: logs, sub: sub}, nil
 }
 
-// WatchStakeLocked is a free log subscription operation binding the contract event 0xff88c0639dfd5805c28287efa83ab295ba188cb063cce13f32ee627dd07b50f0.
+// WatchStakeLocked is a free log subscription operation binding the contract event 0x4378d884b94a9cc72465dcdec90853ba143a8d5ec9c245d8b62084e6a9d4c073.
 //
-// Solidity: event StakeLocked(address indexed node, bytes32 indexed jobId, uint256 weiAmount)
-func (_Ledger *LedgerFilterer) WatchStakeLocked(opts *bind.WatchOpts, sink chan<- *LedgerStakeLocked, node []common.Address, jobId [][32]byte) (event.Subscription, error) {
+// Solidity: event StakeLocked(bytes32 indexed jobId, address indexed worker, address indexed publisher, uint256 stakeWei, uint256 grossWei)
+func (_Ledger *LedgerFilterer) WatchStakeLocked(opts *bind.WatchOpts, sink chan<- *LedgerStakeLocked, jobId [][32]byte, worker []common.Address, publisher []common.Address) (event.Subscription, error) {
 
-	var nodeRule []interface{}
-	for _, nodeItem := range node {
-		nodeRule = append(nodeRule, nodeItem)
-	}
 	var jobIdRule []interface{}
 	for _, jobIdItem := range jobId {
 		jobIdRule = append(jobIdRule, jobIdItem)
 	}
+	var workerRule []interface{}
+	for _, workerItem := range worker {
+		workerRule = append(workerRule, workerItem)
+	}
+	var publisherRule []interface{}
+	for _, publisherItem := range publisher {
+		publisherRule = append(publisherRule, publisherItem)
+	}
 
-	logs, sub, err := _Ledger.contract.WatchLogs(opts, "StakeLocked", nodeRule, jobIdRule)
+	logs, sub, err := _Ledger.contract.WatchLogs(opts, "StakeLocked", jobIdRule, workerRule, publisherRule)
 	if err != nil {
 		return nil, err
 	}
@@ -1190,9 +2559,9 @@ func (_Ledger *LedgerFilterer) WatchStakeLocked(opts *bind.WatchOpts, sink chan<
 	}), nil
 }
 
-// ParseStakeLocked is a log parse operation binding the contract event 0xff88c0639dfd5805c28287efa83ab295ba188cb063cce13f32ee627dd07b50f0.
+// ParseStakeLocked is a log parse operation binding the contract event 0x4378d884b94a9cc72465dcdec90853ba143a8d5ec9c245d8b62084e6a9d4c073.
 //
-// Solidity: event StakeLocked(address indexed node, bytes32 indexed jobId, uint256 weiAmount)
+// Solidity: event StakeLocked(bytes32 indexed jobId, address indexed worker, address indexed publisher, uint256 stakeWei, uint256 grossWei)
 func (_Ledger *LedgerFilterer) ParseStakeLocked(log types.Log) (*LedgerStakeLocked, error) {
 	event := new(LedgerStakeLocked)
 	if err := _Ledger.contract.UnpackLog(event, "StakeLocked", log); err != nil {
@@ -1341,6 +2710,150 @@ func (_Ledger *LedgerFilterer) WatchStakeWithdrawn(opts *bind.WatchOpts, sink ch
 func (_Ledger *LedgerFilterer) ParseStakeWithdrawn(log types.Log) (*LedgerStakeWithdrawn, error) {
 	event := new(LedgerStakeWithdrawn)
 	if err := _Ledger.contract.UnpackLog(event, "StakeWithdrawn", log); err != nil {
+		return nil, err
+	}
+	event.Raw = log
+	return event, nil
+}
+
+// LedgerUpgradedIterator is returned from FilterUpgraded and is used to iterate over the raw logs and unpacked data for Upgraded events raised by the Ledger contract.
+type LedgerUpgradedIterator struct {
+	Event *LedgerUpgraded // Event containing the contract specifics and raw log
+
+	contract *bind.BoundContract // Generic contract to use for unpacking event data
+	event    string              // Event name to use for unpacking event data
+
+	logs chan types.Log        // Log channel receiving the found contract events
+	sub  ethereum.Subscription // Subscription for errors, completion and termination
+	done bool                  // Whether the subscription completed delivering logs
+	fail error                 // Occurred error to stop iteration
+}
+
+// Next advances the iterator to the subsequent event, returning whether there
+// are any more events found. In case of a retrieval or parsing error, false is
+// returned and Error() can be queried for the exact failure.
+func (it *LedgerUpgradedIterator) Next() bool {
+	// If the iterator failed, stop iterating
+	if it.fail != nil {
+		return false
+	}
+	// If the iterator completed, deliver directly whatever's available
+	if it.done {
+		select {
+		case log := <-it.logs:
+			it.Event = new(LedgerUpgraded)
+			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+				it.fail = err
+				return false
+			}
+			it.Event.Raw = log
+			return true
+
+		default:
+			return false
+		}
+	}
+	// Iterator still in progress, wait for either a data or an error event
+	select {
+	case log := <-it.logs:
+		it.Event = new(LedgerUpgraded)
+		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+			it.fail = err
+			return false
+		}
+		it.Event.Raw = log
+		return true
+
+	case err := <-it.sub.Err():
+		it.done = true
+		it.fail = err
+		return it.Next()
+	}
+}
+
+// Error returns any retrieval or parsing error occurred during filtering.
+func (it *LedgerUpgradedIterator) Error() error {
+	return it.fail
+}
+
+// Close terminates the iteration process, releasing any pending underlying
+// resources.
+func (it *LedgerUpgradedIterator) Close() error {
+	it.sub.Unsubscribe()
+	return nil
+}
+
+// LedgerUpgraded represents a Upgraded event raised by the Ledger contract.
+type LedgerUpgraded struct {
+	Implementation common.Address
+	Raw            types.Log // Blockchain specific contextual infos
+}
+
+// FilterUpgraded is a free log retrieval operation binding the contract event 0xbc7cd75a20ee27fd9adebab32041f755214dbc6bffa90cc0225b39da2e5c2d3b.
+//
+// Solidity: event Upgraded(address indexed implementation)
+func (_Ledger *LedgerFilterer) FilterUpgraded(opts *bind.FilterOpts, implementation []common.Address) (*LedgerUpgradedIterator, error) {
+
+	var implementationRule []interface{}
+	for _, implementationItem := range implementation {
+		implementationRule = append(implementationRule, implementationItem)
+	}
+
+	logs, sub, err := _Ledger.contract.FilterLogs(opts, "Upgraded", implementationRule)
+	if err != nil {
+		return nil, err
+	}
+	return &LedgerUpgradedIterator{contract: _Ledger.contract, event: "Upgraded", logs: logs, sub: sub}, nil
+}
+
+// WatchUpgraded is a free log subscription operation binding the contract event 0xbc7cd75a20ee27fd9adebab32041f755214dbc6bffa90cc0225b39da2e5c2d3b.
+//
+// Solidity: event Upgraded(address indexed implementation)
+func (_Ledger *LedgerFilterer) WatchUpgraded(opts *bind.WatchOpts, sink chan<- *LedgerUpgraded, implementation []common.Address) (event.Subscription, error) {
+
+	var implementationRule []interface{}
+	for _, implementationItem := range implementation {
+		implementationRule = append(implementationRule, implementationItem)
+	}
+
+	logs, sub, err := _Ledger.contract.WatchLogs(opts, "Upgraded", implementationRule)
+	if err != nil {
+		return nil, err
+	}
+	return event.NewSubscription(func(quit <-chan struct{}) error {
+		defer sub.Unsubscribe()
+		for {
+			select {
+			case log := <-logs:
+				// New log arrived, parse the event and forward to the user
+				event := new(LedgerUpgraded)
+				if err := _Ledger.contract.UnpackLog(event, "Upgraded", log); err != nil {
+					return err
+				}
+				event.Raw = log
+
+				select {
+				case sink <- event:
+				case err := <-sub.Err():
+					return err
+				case <-quit:
+					return nil
+				}
+			case err := <-sub.Err():
+				return err
+			case <-quit:
+				return nil
+			}
+		}
+	}), nil
+}
+
+// ParseUpgraded is a log parse operation binding the contract event 0xbc7cd75a20ee27fd9adebab32041f755214dbc6bffa90cc0225b39da2e5c2d3b.
+//
+// Solidity: event Upgraded(address indexed implementation)
+func (_Ledger *LedgerFilterer) ParseUpgraded(log types.Log) (*LedgerUpgraded, error) {
+	event := new(LedgerUpgraded)
+	if err := _Ledger.contract.UnpackLog(event, "Upgraded", log); err != nil {
 		return nil, err
 	}
 	event.Raw = log

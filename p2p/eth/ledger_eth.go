@@ -186,8 +186,11 @@ func (e *LedgerEngine) GetStake(node types.NodeID) (types.Stake, error) {
 
 // --- iface.LedgerEngine: per-job escrow -----------------------------------
 
-// LockForJob escrows `amount` gwei of node's stake against the named job.
-func (e *LedgerEngine) LockForJob(node types.NodeID, jobID types.JobID, amount types.Gwei) error {
+// LockForJob escrows both legs of the trade for jobID: stake from worker's
+// available balance, gross from publisher's available balance. Both must have
+// enough available stake or the contract reverts via InsufficientStake.
+// Submitting the same jobID twice reverts via JobIdReused.
+func (e *LedgerEngine) LockForJob(worker, publisher types.NodeID, jobID types.JobID, stake, gross types.Gwei) error {
 	led, err := e.ledger()
 	if err != nil {
 		return err
@@ -196,7 +199,14 @@ func (e *LedgerEngine) LockForJob(node types.NodeID, jobID types.JobID, amount t
 	if err != nil {
 		return err
 	}
-	tx, err := led.LockForJob(opts, nodeIDToAddress(node), jobIDToBytes32(jobID), GwToWei(amount))
+	tx, err := led.LockForJob(
+		opts,
+		nodeIDToAddress(worker),
+		nodeIDToAddress(publisher),
+		jobIDToBytes32(jobID),
+		GwToWei(stake),
+		GwToWei(gross),
+	)
 	if err != nil {
 		if e.signer != nil {
 			e.signer.invalidateNonce()
@@ -274,19 +284,15 @@ func (e *LedgerEngine) ReleaseFromJob(jobID types.JobID, slashFraction float64) 
 
 // --- iface.LedgerEngine: settlement ---------------------------------------
 
-// SettleJob pays out `value` gwei to worker, minus the network tax and the
-// pool tax. Returns the paid amount in gwei.
-//
-// Per design, the contract enforces its own networkTaxBps (queryable via
-// NetworkTaxRate). The iface's networkTaxRate parameter is therefore
-// informational at this layer and is intentionally ignored — the chain is
-// the source of truth.
+// SettleJob is the clean-path consumer of the lock record. The contract
+// reads (worker, publisher, stake, gross) from the LockRec written at
+// LockForJob time; only poolTaxRate is needed at this layer. The contract
+// already knows its own networkTaxBps. Returns the worker's net wei paid.
 //
 // Like ReleaseFromJob, the abigen-generated write returns only the
 // transaction handle, not the paidWei value, so we simulate via eth_call to
 // capture paidWei before submitting the real settlement.
-func (e *LedgerEngine) SettleJob(jobID types.JobID, worker types.NodeID, value types.Gwei,
-	_ float64, poolTaxRate float64) (types.Gwei, error) {
+func (e *LedgerEngine) SettleJob(jobID types.JobID, poolTaxRate float64) (types.Gwei, error) {
 	led, err := e.ledger()
 	if err != nil {
 		return 0, err
@@ -295,14 +301,12 @@ func (e *LedgerEngine) SettleJob(jobID types.JobID, worker types.NodeID, value t
 		return 0, ErrNoSigner
 	}
 	jid := jobIDToBytes32(jobID)
-	workerAddr := nodeIDToAddress(worker)
-	grossWei := GwToWei(value)
 	poolBps := FloatToBps(poolTaxRate)
 
 	// Simulate to capture paidWei.
 	var out []interface{}
 	raw := abigen.LedgerRaw{Contract: led}
-	if err := raw.Call(e.callOpts(), &out, "settleJob", jid, workerAddr, grossWei, poolBps); err != nil {
+	if err := raw.Call(e.callOpts(), &out, "settleJob", jid, poolBps); err != nil {
 		return 0, fmt.Errorf("%w: settleJob simulate: %v", ErrRPC, err)
 	}
 	if len(out) < 1 {
@@ -318,7 +322,7 @@ func (e *LedgerEngine) SettleJob(jobID types.JobID, worker types.NodeID, value t
 	if err != nil {
 		return 0, err
 	}
-	tx, err := led.SettleJob(opts, jid, workerAddr, grossWei, poolBps)
+	tx, err := led.SettleJob(opts, jid, poolBps)
 	if err != nil {
 		e.signer.invalidateNonce()
 		return 0, fmt.Errorf("%w: settleJob: %v", ErrRPC, err)
