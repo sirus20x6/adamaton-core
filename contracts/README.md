@@ -196,6 +196,36 @@ In both cases `Federation.onAuditOutcome` is called afterward for the rep update
 
 An earlier draft of `Audit.finalize` always called `releaseFromJob` first and then conditionally `settleJob` — that double-consume reverted with `UnknownJob` on every passing audit and was fixed in this commit (the `Audit.t.sol::test_finalize_happyPath_pass` test now asserts `releaseCalls == 0` on a pass).
 
+### Binary slash/settle semantics in v1.0
+
+A consequence of the mutually-exclusive lock-record consumption: every
+audit outcome in v1.0 lands in one of two terminal states.
+
+- **Pass** (`outcome.pass == true`): `settleJob` consumes the lock,
+  worker is paid `gross × (1 - networkTax - poolTax)`, no slash.
+- **Fail** (`outcome.pass == false`): `releaseFromJob(severity)`
+  consumes the lock, worker's stake is slashed by `severity / 10000`,
+  publisher's gross is refunded **in full**, no payment.
+
+The v0 audit engine's control law computes a continuous
+`slashFraction ∈ [0, 1]` from severity. The v1.0 Go orchestrator
+binarizes this at the call site: any `slashFraction > 0` routes through
+`releaseFromJob`; only `slashFraction == 0` settles. So **a severity of
+0.1 produces the same on-chain outcome as a severity of 1.0** — both go
+down the slash path with no partial payment.
+
+This is a deliberate v1.0 design choice. The Solidity surface stays
+simple (one lock record, two consumers), and the audit engine's
+continuous severity output still drives the on-chain slash *bps*
+(0..10000) — what changes is that partial-credit settlements are not
+available. Workers either get paid fully or get slashed proportionally.
+
+**Continuous-slash + partial-payment is a v1.1 candidate.** Implementing
+it requires either (a) making `releaseFromJob` and `settleJob`
+composable on the same lock record, or (b) adding a third
+`partialSettleJob(jobId, paymentBps, slashBps)` entry point. Both are
+contract-bump changes; design + audit happens before v1.1 ships.
+
 ## Test coverage at last commit
 
 ```
