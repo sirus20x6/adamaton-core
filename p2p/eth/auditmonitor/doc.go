@@ -14,9 +14,11 @@
 //     New(). Anvil serves WebSocket on the same port as HTTP, so for
 //     local dev just swap the URL scheme.
 //   - State is in-memory only — if the daemon restarts, it loses the
-//     replay history. Operators can re-bootstrap by pointing the daemon
-//     at a fresh RPC endpoint and waiting for live events; backfill via
-//     FilterLogs is reserved for v1.1.
+//     replay history. Operators can re-bootstrap recent state by calling
+//     Monitor.BackfillFrom(ctx, fromBlock) BEFORE Start; this replays the
+//     same OutcomePosted / OutcomeChallenged / OutcomeFinalizedChallenged
+//     events through the live handler path via FilterLogs. Backfill works
+//     over plain HTTP — the WS requirement is Watch-only.
 //   - The Audit contract's finalize() call path is dormant in v1.0
 //     (Ledger never receives lockForJob on-chain, so settleJob would
 //     revert). The monitor therefore tracks OutcomeChallenged and the

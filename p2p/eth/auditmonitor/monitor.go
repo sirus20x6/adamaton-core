@@ -183,6 +183,70 @@ func (m *Monitor) Start(ctx context.Context) error {
 	return nil
 }
 
+// BackfillFrom replays audit-contract events from fromBlock through the
+// chain's latest block, invoking the same handle* callbacks that live
+// subscriptions use. Idempotent for already-seen jobIDs (later writes win).
+//
+// Call BEFORE Start to bootstrap recent state on daemon restart. Calling
+// AFTER Start is not supported in v1.0 and returns an error to discourage
+// concurrent backfill + live races.
+//
+// Unlike the live Watch* subscriptions, FilterLogs works over plain HTTP
+// — no WebSocket transport is required for backfill.
+func (m *Monitor) BackfillFrom(ctx context.Context, fromBlock uint64) error {
+	m.startMu.Lock()
+	alreadyStarted := m.started
+	m.startMu.Unlock()
+	if alreadyStarted {
+		return errors.New("auditmonitor: BackfillFrom must be called before Start")
+	}
+	if m.client == nil {
+		return errors.New("auditmonitor: nil client")
+	}
+	audit, err := m.client.Audit()
+	if err != nil {
+		return fmt.Errorf("auditmonitor: bind audit: %w", err)
+	}
+	opts := &bind.FilterOpts{Start: fromBlock, End: nil, Context: ctx}
+
+	postedIt, err := audit.FilterOutcomePosted(opts, nil, nil)
+	if err != nil {
+		return fmt.Errorf("auditmonitor: FilterOutcomePosted: %w", err)
+	}
+	defer postedIt.Close()
+	for postedIt.Next() {
+		m.handleOutcomePosted(postedIt.Event)
+	}
+	if err := postedIt.Error(); err != nil {
+		return fmt.Errorf("auditmonitor: iterate OutcomePosted: %w", err)
+	}
+
+	challengedIt, err := audit.FilterOutcomeChallenged(opts, nil, nil)
+	if err != nil {
+		return fmt.Errorf("auditmonitor: FilterOutcomeChallenged: %w", err)
+	}
+	defer challengedIt.Close()
+	for challengedIt.Next() {
+		m.handleOutcomeChallenged(challengedIt.Event)
+	}
+	if err := challengedIt.Error(); err != nil {
+		return fmt.Errorf("auditmonitor: iterate OutcomeChallenged: %w", err)
+	}
+
+	finalizedIt, err := audit.FilterOutcomeFinalizedChallenged(opts, nil)
+	if err != nil {
+		return fmt.Errorf("auditmonitor: FilterOutcomeFinalizedChallenged: %w", err)
+	}
+	defer finalizedIt.Close()
+	for finalizedIt.Next() {
+		m.handleOutcomeFinalizedChallenged(finalizedIt.Event)
+	}
+	if err := finalizedIt.Error(); err != nil {
+		return fmt.Errorf("auditmonitor: iterate OutcomeFinalizedChallenged: %w", err)
+	}
+	return nil
+}
+
 // Stop cancels the subscription context and waits for goroutines to
 // drain. Idempotent — calling Stop twice is safe.
 func (m *Monitor) Stop() {

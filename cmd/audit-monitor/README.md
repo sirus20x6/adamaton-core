@@ -20,6 +20,7 @@ only and resets on restart.
 | `--registry-address` | (none) | Registry contract address; logged only. |
 | `--http-addr` | `127.0.0.1:9275` | HTTP listen address for `/health`, `/outcomes`, `/metrics`. |
 | `--health-poll-interval` | `30s` | How often `HealthCheck` runs to refresh `/health`. |
+| `--from-block` | `0` | If `>0`, replay Audit events from this block via `FilterLogs` before subscribing. Use after a daemon restart to bootstrap recent state. Backfill works over HTTP too — the WS requirement is Watch-only. |
 
 ## Example
 
