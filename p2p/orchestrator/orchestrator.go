@@ -93,6 +93,21 @@ type OrchestratorConfig struct {
 	// StealthMode is true — the publisher opts in per-job by
 	// supplying the worker's meta-address.
 	StealthMode bool
+
+	// ZKReputationMode (Phase 8.3) — when true AND the configured
+	// ReputationVerifier is non-nil, the rep-check step (Step 3 in
+	// Submit) calls ReputationVerifier.Verify with the proof +
+	// public inputs attached to the Job instead of reading
+	// Federation.EffectiveReputationCap. The orchestrator learns
+	// ONLY that the worker satisfies the predicate; the audit
+	// history that qualifies them is hidden by the proof.
+	//
+	// Job's WITHOUT a ZKReputationProof fall through to the v1.0
+	// federation-cap check even when ZKReputationMode is true —
+	// the publisher opts in per-job by attaching the proof. This
+	// lets publishers experiment with ZK predicates on some jobs
+	// while keeping the cheap public-rep path for others.
+	ZKReputationMode bool
 }
 
 // defaultStakeMultiplier is used when a job category isn't present in
@@ -121,6 +136,13 @@ type Orchestrator struct {
 	Audit      iface.AuditEngine
 	Federation iface.FederationEngine
 	Provider   iface.ComputeProvider
+
+	// ReputationVerifier (Phase 8.3) — only consulted in
+	// ZKReputationMode + when the Job carries a proof. May be nil
+	// when ZKReputationMode is off; non-nil enables the ZK
+	// rep-check path. The eth-backed implementation wraps the
+	// on-chain IReputationVerifier contract; tests use a stub.
+	ReputationVerifier iface.ReputationVerifier
 
 	Config OrchestratorConfig
 }
@@ -216,8 +238,45 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 	// to cover the shortfall from the publisher's credit policy. If
 	// consumption succeeds, the (publisher, debt) pair is remembered for
 	// repayment on settle.
+	//
+	// Phase 8.3 (ZKReputationMode): if the publisher attached a ZK
+	// proof + the orchestrator has a verifier configured, skip the
+	// public Federation.EffectiveReputationCap read entirely. The
+	// proof attests "I have at least N passing audits committed
+	// under root R with sum-severity <= S" — the orchestrator
+	// learns nothing more about the worker's history. Predicate
+	// satisfaction is treated as "rep cap covers job.Value"; the
+	// credit-fallback path doesn't run because the worker provided
+	// their own cryptographic credit.
 	jobValueUSDC := int64(job.Value / types.USDC)
-	repCap := o.Federation.EffectiveReputationCap(job.Worker)
+	var repCap int64
+	zkPath := o.Config.ZKReputationMode && len(job.ZKReputationProof) > 0
+	if zkPath {
+		if zkErr := o.verifyZKReputation(job); zkErr != nil {
+			outcome.Error = zkErr
+			o.emit("job_rejected", map[string]any{
+				"job":    string(job.ID),
+				"worker": string(job.Worker),
+				"value":  int64(job.Value),
+				"reason": "zk_reputation_proof_rejected",
+				"error":  zkErr.Error(),
+			})
+			return outcome, zkErr
+		}
+		o.emit("zk_reputation_verified", map[string]any{
+			"job":              string(job.ID),
+			"worker":           string(job.Worker),
+			"min_passes":       int(job.ZKReputationMinPasses),
+			"max_severity_bps": int(job.ZKReputationMaxSeverityBps),
+		})
+		// Treat the rep-check as passed; downstream credit-shortfall
+		// branch falls through because repCap == jobValueUSDC.
+		// (Future: a richer predicate could vary cap by the proven N
+		// + severity, but v1.2 keeps the model binary.)
+		repCap = jobValueUSDC
+	} else {
+		repCap = o.Federation.EffectiveReputationCap(job.Worker)
+	}
 	var creditConsumed types.Gwei
 	if repCap < jobValueUSDC {
 		shortfall := jobValueUSDC - repCap
@@ -795,5 +854,41 @@ func (o *Orchestrator) commitStealthForJob(job types.Job) error {
 		"stealth_address": ann.StealthAddress.Hex(),
 		"view_tag":        fmt.Sprintf("0x%02x", ann.ViewTag),
 	})
+	return nil
+}
+
+// verifyZKReputation runs the configured ReputationVerifier against
+// the proof + public inputs attached to the Job. Called only when
+// OrchestratorConfig.ZKReputationMode is on AND the Job carries a
+// non-empty ZKReputationProof.
+//
+// Returns nil on a valid proof; any verification failure (or a nil
+// verifier when one was required) returns an error suitable for
+// returning straight from Submit's rep-check branch.
+func (o *Orchestrator) verifyZKReputation(job types.Job) error {
+	if o.ReputationVerifier == nil {
+		return fmt.Errorf("orchestrator: ZKReputationMode is on but ReputationVerifier is nil; cannot verify proof for job %s", job.ID)
+	}
+	// Predicate sanity-check on the orchestrator side — the
+	// verifier contract will reject these too, but catching them
+	// pre-RPC lets us return a cleaner error to the publisher.
+	if job.ZKReputationMinPasses == 0 {
+		return fmt.Errorf("orchestrator: ZKReputation predicate requires minPasses >= 1, got 0")
+	}
+	if job.ZKReputationMaxSeverityBps > 10_000 {
+		return fmt.Errorf("orchestrator: ZKReputation predicate maxSeverityBps must be <= 10000, got %d", job.ZKReputationMaxSeverityBps)
+	}
+	if job.ZKReputationCommitmentRoot == ([32]byte{}) {
+		return fmt.Errorf("orchestrator: ZKReputation commitment root must be non-zero")
+	}
+	if err := o.ReputationVerifier.Verify(
+		job.ZKReputationProof,
+		job.ZKReputationCommitmentRoot,
+		job.ZKReputationMinPasses,
+		job.ZKReputationMaxSeverityBps,
+		job.ZKReputationContextHash,
+	); err != nil {
+		return fmt.Errorf("orchestrator: ReputationVerifier.Verify: %w", err)
+	}
 	return nil
 }

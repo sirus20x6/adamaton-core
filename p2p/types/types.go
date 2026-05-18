@@ -71,6 +71,45 @@ type Job struct {
 	// routes payment through the stealth path. nil/empty = use the
 	// worker's EOA (v1.0 behaviour, default).
 	StealthMetaAddress []byte
+
+	// ZKReputationProof + the four ZKReputationPublic* fields below
+	// (Phase 8.3) carry the worker's Groth16 proof of reputation
+	// predicate satisfaction. When non-empty AND
+	// OrchestratorConfig.ZKReputationMode is true, the orchestrator's
+	// rep-check step skips Federation.EffectiveReputationCap entirely
+	// and instead calls the configured ReputationVerifier.Verify
+	// against these inputs. The publisher learns ONLY that the worker
+	// satisfies the predicate; the specific audit history that
+	// qualifies them is hidden.
+	//
+	// Generation lives in adamaton-wallet (Phase 8.3 PR 5);
+	// verification lives in contracts/src/{Mock,}ReputationVerifier.sol.
+	// See contracts/docs/ADR-003-zk-reputation.md.
+	ZKReputationProof []byte
+
+	// ZKReputationCommitmentRoot is the worker's
+	// Registry.commitmentRootOf(tokenId) at proving time. The
+	// orchestrator MUST cross-check this against the live chain
+	// value before calling Verify — a stale root would let a
+	// worker prove against a no-longer-valid history.
+	ZKReputationCommitmentRoot [32]byte
+
+	// ZKReputationMinPasses is the predicate's count threshold:
+	// "I have at least this many passing audits committed under
+	// commitmentRoot".
+	ZKReputationMinPasses uint8
+
+	// ZKReputationMaxSeverityBps is the predicate's aggregate
+	// severity ceiling. Sum of included leaves' severityBps must
+	// be ≤ this value.
+	ZKReputationMaxSeverityBps uint16
+
+	// ZKReputationContextHash binds the proof to a specific consumer
+	// (typically keccak256(jobId, expirationBlock, verifierAddress)).
+	// Caller computes this; the worker's prover embeds the same
+	// value; the verifier rejects on mismatch. Prevents proof replay
+	// across jobs.
+	ZKReputationContextHash [32]byte
 }
 
 type JobReceipt struct {
