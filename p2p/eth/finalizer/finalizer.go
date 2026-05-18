@@ -524,14 +524,56 @@ func (f *Finalizer) handleOutcomePosted(ctx context.Context, audit *abigen.Audit
 	// Read the outcome struct for the on-chain timestamps. We use a
 	// fresh CallOpts with the caller's ctx so a slow chain doesn't
 	// stall the subscription loop indefinitely.
-	o, err := audit.Outcomes(&bind.CallOpts{Context: ctx}, ev.JobId)
-	if err != nil {
-		f.base.EmitErr(fmt.Errorf("finalizer: read Outcomes(%s): %w", hexJob(ev.JobId), err))
-		return
+	//
+	// Retry on PostedAt == 0: the WS subscription can deliver the
+	// log before the same node has finished indexing the contract's
+	// storage slot for that jobId, so the very first Outcomes() read
+	// reports zeroes. The on-chain state for an event we just
+	// observed is guaranteed to exist; the zero is purely a node-
+	// indexing lag (eventual consistency between the log index and
+	// the state trie on a freshly-mined block). If it's still zero
+	// after a few retries, treat it as a reorg-style skip — same
+	// behaviour as before.
+	// 500ms × 3 = 1.5s max stall on the subscription loop. Long
+	// enough to ride out typical RPC-node indexing lag (Tenderly's
+	// public gateway has been observed at ~1s on Sepolia), short
+	// enough that bursty events stay near-real-time. Backfill never
+	// hits this loop in practice: FilterLogs returns historical
+	// events whose storage is long-committed.
+	const (
+		postedAtRetries = 3
+		postedAtBackoff = 500 * time.Millisecond
+	)
+	var o struct {
+		PostedAt    uint64
+		FinalizesAt uint64
+	}
+	for attempt := 0; attempt < postedAtRetries; attempt++ {
+		raw, err := audit.Outcomes(&bind.CallOpts{Context: ctx}, ev.JobId)
+		if err != nil {
+			f.base.EmitErr(fmt.Errorf("finalizer: read Outcomes(%s): %w", hexJob(ev.JobId), err))
+			return
+		}
+		if raw.PostedAt != 0 {
+			o.PostedAt = raw.PostedAt
+			o.FinalizesAt = raw.FinalizesAt
+			break
+		}
+		if attempt == postedAtRetries-1 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(postedAtBackoff):
+		}
 	}
 	if o.PostedAt == 0 {
-		// The contract claims the outcome doesn't exist — could be a
-		// reorg between the event and our follow-up read. Skip.
+		// Either a reorg ate the post between the log and our reads,
+		// or the node is unusually slow to index. Either way: skip;
+		// the bot's periodic Tick will pick it up later if it
+		// re-appears, and the backfill on next restart definitely
+		// will.
 		return
 	}
 
