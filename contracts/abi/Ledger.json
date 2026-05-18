@@ -488,6 +488,19 @@
   },
   {
     "type": "function",
+    "name": "setStealthAnnouncer",
+    "inputs": [
+      {
+        "name": "newAnnouncer",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "settleJob",
     "inputs": [
       {
@@ -509,6 +522,70 @@
       }
     ],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "settleJobToStealth",
+    "inputs": [
+      {
+        "name": "s",
+        "type": "tuple",
+        "internalType": "struct Ledger.StealthSettlement",
+        "components": [
+          {
+            "name": "jobId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "stealthAddress",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "schemeId",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "ephemeralPubKey",
+            "type": "bytes",
+            "internalType": "bytes"
+          },
+          {
+            "name": "metadata",
+            "type": "bytes",
+            "internalType": "bytes"
+          },
+          {
+            "name": "poolTaxBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "paidWei",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "stealthAnnouncer",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -598,6 +675,49 @@
       },
       {
         "name": "worker",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "paidWei",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "networkTaxWei",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "poolTaxWei",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "JobSettledToStealth",
+    "inputs": [
+      {
+        "name": "jobId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "worker",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "stealthAddress",
         "type": "address",
         "indexed": true,
         "internalType": "address"
@@ -887,6 +1007,25 @@
   },
   {
     "type": "event",
+    "name": "StealthAnnouncerUpdated",
+    "inputs": [
+      {
+        "name": "oldAnnouncer",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "newAnnouncer",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "Upgraded",
     "inputs": [
       {
@@ -927,6 +1066,17 @@
         "name": "target",
         "type": "address",
         "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "AnnounceCallFailed",
+    "inputs": [
+      {
+        "name": "returndata",
+        "type": "bytes",
+        "internalType": "bytes"
       }
     ]
   },
@@ -1037,6 +1187,11 @@
   },
   {
     "type": "error",
+    "name": "InvalidStealthAddress",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "InvalidWorker",
     "inputs": []
   },
@@ -1070,6 +1225,11 @@
   {
     "type": "error",
     "name": "ReentrancyGuardReentrantCall",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "StealthAnnouncerNotSet",
     "inputs": []
   },
   {

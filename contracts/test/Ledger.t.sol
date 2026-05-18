@@ -688,4 +688,245 @@ contract LedgerTest is Test {
         vm.prank(orchestrator);
         ledger.lockForJob(alice, bob, jobId, stakeWei, grossWei);
     }
+
+    // ──────────────────────────────────────────────────────────────────
+    // Phase 8.2 — stealth settlement
+    // ──────────────────────────────────────────────────────────────────
+
+    /// @dev Toy "announcer" that records every announce() call so tests
+    ///      can assert the Ledger fired the right payload at the right
+    ///      address. NOT the real ERC-5564 announcer — we don't need
+    ///      its validation here.
+    function _deployMockAnnouncer() internal returns (address mock) {
+        bytes memory bytecode = type(MockStealthAnnouncer).creationCode;
+        assembly {
+            mock := create(0, add(bytecode, 0x20), mload(bytecode))
+        }
+    }
+
+    function test_setStealthAnnouncer_happyPath() public {
+        address mock = _deployMockAnnouncer();
+        vm.prank(safe);
+        ledger.setStealthAnnouncer(mock);
+        assertEq(ledger.stealthAnnouncer(), mock, "announcer not set");
+    }
+
+    function test_setStealthAnnouncer_revertsForUnauthorized() public {
+        address mock = _deployMockAnnouncer();
+        vm.prank(carol);
+        vm.expectRevert();
+        ledger.setStealthAnnouncer(mock);
+    }
+
+    function test_settleJobToStealth_happyPath_paysStealthNotWorker() public {
+        // Set up the announcer + a fresh lock.
+        address mock = _deployMockAnnouncer();
+        vm.prank(safe);
+        ledger.setStealthAnnouncer(mock);
+
+        bytes32 jobId = keccak256("stealth-happy");
+        uint256 stake = 1 ether;
+        uint256 gross = 2 ether;
+        _seedAndLock(stake, gross, jobId);
+
+        address stealthAddr = address(0xDECAF);
+        // Pre-conditions: worker has no available, has stake locked.
+        (uint256 aAvailPre,) = ledger.getStake(alice);
+        (uint256 stealthAvailPre,) = ledger.getStake(stealthAddr);
+        assertEq(aAvailPre, 10 ether - stake, "alice avail wrong pre");
+        assertEq(stealthAvailPre, 0, "stealth avail wrong pre");
+
+        // Settle to stealth.
+        Ledger.StealthSettlement memory s = Ledger.StealthSettlement({
+            jobId: jobId,
+            stealthAddress: stealthAddr,
+            schemeId: 1,
+            ephemeralPubKey: hex"020102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+            metadata: hex"7adeadbeef",
+            poolTaxBps: 200 // 2%
+        });
+        vm.prank(audit);
+        uint256 paid = ledger.settleJobToStealth(s);
+
+        // Network tax = networkTaxBps (1.00%) of gross; pool tax = 2.00%.
+        uint256 expectedNetworkTax = (gross * 100) / BPS; // 0.02 ether
+        uint256 expectedPoolTax = (gross * 200) / BPS; // 0.04 ether
+        uint256 expectedPaid = gross - expectedNetworkTax - expectedPoolTax;
+        assertEq(paid, expectedPaid, "paid mismatch");
+
+        // Worker got their stake back, NOT the payment.
+        (uint256 aAvailPost, uint256 aLockedPost) = ledger.getStake(alice);
+        assertEq(aAvailPost, aAvailPre + stake, "alice should get stake back, not payment");
+        assertEq(aLockedPost, 0, "alice locked should be cleared");
+
+        // Stealth address received the payment.
+        (uint256 stealthAvailPost,) = ledger.getStake(stealthAddr);
+        assertEq(stealthAvailPost, expectedPaid, "stealth address should be paid");
+
+        // Tax landed in the reserve.
+        assertEq(
+            ledger.insuranceReserveWei(),
+            expectedNetworkTax + expectedPoolTax,
+            "reserve should equal combined tax"
+        );
+
+        // Mock announcer recorded the call.
+        MockStealthAnnouncer m = MockStealthAnnouncer(mock);
+        assertEq(m.callCount(), 1, "mock should have 1 announce call");
+        assertEq(m.lastSchemeId(), 1, "scheme id mismatch");
+        assertEq(m.lastStealthAddress(), stealthAddr, "stealth address mismatch");
+    }
+
+    function test_settleJobToStealth_revertsForUnauthorized() public {
+        address mock = _deployMockAnnouncer();
+        vm.prank(safe);
+        ledger.setStealthAnnouncer(mock);
+        bytes32 jobId = keccak256("stealth-unauth");
+        _seedAndLock(1 ether, 2 ether, jobId);
+
+        Ledger.StealthSettlement memory s = Ledger.StealthSettlement({
+            jobId: jobId,
+            stealthAddress: address(0xDECAF),
+            schemeId: 1,
+            ephemeralPubKey: hex"020102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+            metadata: hex"7a",
+            poolTaxBps: 0
+        });
+        vm.prank(carol);
+        vm.expectRevert();
+        ledger.settleJobToStealth(s);
+    }
+
+    function test_settleJobToStealth_revertsWhenAnnouncerNotSet() public {
+        // No setStealthAnnouncer call — announcer stays at zero address.
+        bytes32 jobId = keccak256("stealth-no-announcer");
+        _seedAndLock(1 ether, 2 ether, jobId);
+
+        Ledger.StealthSettlement memory s = Ledger.StealthSettlement({
+            jobId: jobId,
+            stealthAddress: address(0xDECAF),
+            schemeId: 1,
+            ephemeralPubKey: hex"020102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+            metadata: hex"7a",
+            poolTaxBps: 0
+        });
+        vm.prank(audit);
+        vm.expectRevert(Ledger.StealthAnnouncerNotSet.selector);
+        ledger.settleJobToStealth(s);
+    }
+
+    function test_settleJobToStealth_revertsForZeroStealthAddress() public {
+        address mock = _deployMockAnnouncer();
+        vm.prank(safe);
+        ledger.setStealthAnnouncer(mock);
+        bytes32 jobId = keccak256("stealth-zero");
+        _seedAndLock(1 ether, 2 ether, jobId);
+
+        Ledger.StealthSettlement memory s = Ledger.StealthSettlement({
+            jobId: jobId,
+            stealthAddress: address(0),
+            schemeId: 1,
+            ephemeralPubKey: hex"020102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+            metadata: hex"7a",
+            poolTaxBps: 0
+        });
+        vm.prank(audit);
+        vm.expectRevert(Ledger.InvalidStealthAddress.selector);
+        ledger.settleJobToStealth(s);
+    }
+
+    function test_settleJobToStealth_lockConsumed() public {
+        // After settleJobToStealth the lock should be gone; a second
+        // call for the same jobId must revert with UnknownJob — same
+        // protection settleJob has against double-spend.
+        address mock = _deployMockAnnouncer();
+        vm.prank(safe);
+        ledger.setStealthAnnouncer(mock);
+        bytes32 jobId = keccak256("stealth-double");
+        _seedAndLock(1 ether, 2 ether, jobId);
+
+        Ledger.StealthSettlement memory s = Ledger.StealthSettlement({
+            jobId: jobId,
+            stealthAddress: address(0xDECAF),
+            schemeId: 1,
+            ephemeralPubKey: hex"020102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+            metadata: hex"7a",
+            poolTaxBps: 0
+        });
+        vm.prank(audit);
+        ledger.settleJobToStealth(s);
+
+        // Second call: lock deleted; should revert UnknownJob.
+        vm.prank(audit);
+        vm.expectRevert(abi.encodeWithSelector(Ledger.UnknownJob.selector, jobId));
+        ledger.settleJobToStealth(s);
+    }
+
+    function test_settleJobToStealth_revertsOnAnnouncerRevert() public {
+        // Deploy an announcer whose announce() always reverts; Ledger
+        // must surface AnnounceCallFailed and NOT settle (the tx is
+        // atomic — the revert undoes the accounting writes).
+        bytes memory bytecode = type(RevertingAnnouncer).creationCode;
+        address revAnn;
+        assembly {
+            revAnn := create(0, add(bytecode, 0x20), mload(bytecode))
+        }
+        vm.prank(safe);
+        ledger.setStealthAnnouncer(revAnn);
+
+        bytes32 jobId = keccak256("stealth-revert-announcer");
+        _seedAndLock(1 ether, 2 ether, jobId);
+        uint256 reservePre = ledger.insuranceReserveWei();
+
+        Ledger.StealthSettlement memory s = Ledger.StealthSettlement({
+            jobId: jobId,
+            stealthAddress: address(0xDECAF),
+            schemeId: 1,
+            ephemeralPubKey: hex"020102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+            metadata: hex"7a",
+            poolTaxBps: 0
+        });
+        vm.prank(audit);
+        vm.expectRevert();
+        ledger.settleJobToStealth(s);
+
+        // No state change.
+        assertEq(ledger.insuranceReserveWei(), reservePre, "reserve must not change on revert");
+        (uint256 stealthAvail,) = ledger.getStake(address(0xDECAF));
+        assertEq(stealthAvail, 0, "stealth must not be credited on revert");
+    }
+}
+
+/// @dev Test-only stub: records the most recent announce() call so the
+///      Ledger test can assert the right payload landed at the right
+///      address. Matches the real StealthAnnouncer's announce()
+///      selector but skips all validation.
+contract MockStealthAnnouncer {
+    uint256 public callCount;
+    uint256 public lastSchemeId;
+    address public lastStealthAddress;
+    bytes public lastEphemeralPubKey;
+    bytes public lastMetadata;
+
+    function announce(
+        uint256 schemeId,
+        address stealthAddress,
+        bytes calldata ephemeralPubKey,
+        bytes calldata metadata
+    ) external {
+        callCount++;
+        lastSchemeId = schemeId;
+        lastStealthAddress = stealthAddress;
+        lastEphemeralPubKey = ephemeralPubKey;
+        lastMetadata = metadata;
+    }
+}
+
+/// @dev Test-only stub that reverts on every announce call so the
+///      Ledger can be tested to undo its accounting on a failed
+///      announcement.
+contract RevertingAnnouncer {
+    function announce(uint256, address, bytes calldata, bytes calldata) external pure {
+        revert("RevertingAnnouncer: nope");
+    }
 }
