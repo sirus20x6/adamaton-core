@@ -48,8 +48,14 @@ genesis:
   premine_donated_eth: "1"
   # Working stake deposited into Ledger.sol immediately after the
   # identity NFT mints; lets the founder act as worker + auditor from
-  # t=0. Doc suggests 1–10 ETH; we ship 1 ETH (Sepolia-faucet-friendly).
-  working_stake_eth: "1"
+  # t=0. Doc suggests 1–10 ETH for mainnet, but testnet PoW faucets
+  # (e.g. pk910 Sepolia) typically drop ~0.05 ETH at a time, which
+  # doesn't leave room for a 1 ETH deposit + deploy gas. 0.01 ETH is
+  # 2x the per-node-max-credit ceiling — comfortable for a v1.0
+  # lifecycle without burning faucet budget. Operators with real ETH
+  # should bump this back up before the soft-launch becomes
+  # production.
+  working_stake_eth: "0.01"
 
 credit_policy:
   # Per-client credit knobs (Federation.setPerClientCredit). These are
