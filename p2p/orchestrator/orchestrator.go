@@ -545,10 +545,7 @@ func (o *Orchestrator) submitIdentityRegistration(job types.Job, outcome Outcome
 	// Execute (the registering node runs the donation work themselves).
 	receipt, err := o.Provider.Run(job)
 	if err != nil {
-		if _, _, relErr := o.Ledger.ReleaseFromJob(job.ID, 0); relErr != nil {
-			slog.Error("failed to release lock after provider error",
-				"job", string(job.ID), "release_err", relErr)
-		}
+		o.releaseLockOnError(job.ID, "register_provider_error")
 		wrapped := fmt.Errorf("orchestrator: %s: %w", "register_execute", err)
 		outcome.Error = wrapped
 		o.emit("identity_rejected", map[string]any{
@@ -564,10 +561,7 @@ func (o *Orchestrator) submitIdentityRegistration(job types.Job, outcome Outcome
 	// Identity registration is a one-shot trust event: always ForceAudit.
 	auditOutcome, aErr := o.Audit.ForceAudit(job, receipt)
 	if aErr != nil {
-		if _, _, relErr := o.Ledger.ReleaseFromJob(job.ID, 0); relErr != nil {
-			slog.Error("failed to release lock after audit error",
-				"job", string(job.ID), "release_err", relErr)
-		}
+		o.releaseLockOnError(job.ID, "register_audit_error")
 		wrapped := fmt.Errorf("orchestrator: %s: %w", "register_audit", aErr)
 		outcome.Error = wrapped
 		return outcome, wrapped
@@ -584,13 +578,26 @@ func (o *Orchestrator) submitIdentityRegistration(job types.Job, outcome Outcome
 	}
 	outcome.SlashFraction = slashFraction
 
-	slashed, _, relErr := o.Ledger.ReleaseFromJob(job.ID, slashFraction)
-	if relErr != nil {
-		wrapped := fmt.Errorf("orchestrator: %s: %w", "register_release", relErr)
-		outcome.Error = wrapped
-		return outcome, wrapped
+	// Terminal release. In DeferSettlement mode the on-chain audit
+	// outcome is what the finalize-bot will eventually consume to release
+	// the lock; we skip the inline consume here. outcome.Slashed stays 0
+	// because the actual on-chain slash amount won't be known until
+	// finalize lands. The donation-credit and identity-mint side-effects
+	// below are NOT gated on settlement — they're Federation state
+	// changes that depend on registrationPassed, which is known here.
+	var slashed types.Gwei
+	if o.Config.DeferSettlement {
+		outcome.SettlementPending = true
+	} else {
+		s, _, relErr := o.Ledger.ReleaseFromJob(job.ID, slashFraction)
+		if relErr != nil {
+			wrapped := fmt.Errorf("orchestrator: %s: %w", "register_release", relErr)
+			outcome.Error = wrapped
+			return outcome, wrapped
+		}
+		slashed = s
+		outcome.Slashed = slashed
 	}
-	outcome.Slashed = slashed
 
 	if registrationPassed {
 		if err := o.Federation.AddDonationCredit(job.Worker, donation); err != nil {
