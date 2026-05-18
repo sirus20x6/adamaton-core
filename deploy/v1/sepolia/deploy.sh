@@ -155,9 +155,10 @@ done
 
 deployed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 case "${CHAIN_ID}" in
-    84532) CHAIN_LABEL="base-sepolia" ;;
-    31337) CHAIN_LABEL="anvil-local" ;;
-    *)     CHAIN_LABEL="chain-${CHAIN_ID}" ;;
+    84532)    CHAIN_LABEL="base-sepolia" ;;
+    11155111) CHAIN_LABEL="sepolia" ;;
+    31337)    CHAIN_LABEL="anvil-local" ;;
+    *)        CHAIN_LABEL="chain-${CHAIN_ID}" ;;
 esac
 jq -n \
     --arg chain "${CHAIN_LABEL}" \

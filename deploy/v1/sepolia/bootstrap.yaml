@@ -15,13 +15,17 @@
 # With the defaults below: 0.01 >= 2 * 0.005 — satisfied.
 
 chain:
-  # Defaulted to the public Base Sepolia RPC. bootstrap.sh overrides this
-  # at exec time with --rpc "$SEPOLIA_RPC" if the env var is set, so
-  # operators don't have to edit YAML to switch RPC providers.
-  rpc: "https://sepolia.base.org"
-  # 84532 is Base Sepolia. The CLI cross-checks against eth_chainId
-  # via its `status` subcommand if you want to verify before running.
-  chain_id: 84532
+  # bootstrap.sh overrides this at exec time with --rpc "$SEPOLIA_RPC"
+  # if the env var is set, so operators don't have to edit YAML to
+  # switch RPC providers.
+  rpc: "https://ethereum-sepolia-rpc.publicnode.com"
+  # 11155111 = Sepolia mainnet-shadow (the chain with PoW-faucet
+  # availability and no mainnet-balance gate). The deploy script
+  # accepts either Sepolia (11155111) or Base Sepolia (84532) — see
+  # contracts/script/DeploySepolia.s.sol. Switch this value to 84532
+  # when targeting Base Sepolia instead. The CLI cross-checks against
+  # the connected RPC's eth_chainId and warns on mismatch.
+  chain_id: 11155111
 
 founder:
   # Founder EOA. bootstrap.sh sets FOUNDER_ADDRESS env from
