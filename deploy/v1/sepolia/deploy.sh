@@ -4,15 +4,30 @@
 # `script/DeploySepolia.s.sol`. On success, records the deployed
 # addresses + tx hashes to `deploy/v1/sepolia/addresses.json`.
 #
-# Required env: SEPOLIA_RPC, DEPLOYER_KEY, SAFE_ADDRESS
-# Optional env: BASESCAN_API_KEY (enables Basescan contract verification)
+# Privacy posture (see deploy/v1/sepolia/PRIVACY.md):
+#   - RPC traffic routes through Tor by default (ADAMATON_TOR=1). Set
+#     ADAMATON_TOR=0 to bypass (e.g. you run a local node).
+#   - Deployer key is read from a Foundry encrypted keystore by default
+#     (DEPLOYER_ACCOUNT=<name>). For unattended/CI use, DEPLOYER_KEY=0x...
+#     is accepted as a fallback.
+#   - Contract verification on Basescan is OPT-IN; set BASESCAN_VERIFY=1
+#     (plus BASESCAN_API_KEY) to enable.
 #
-# See deploy/v1/sepolia/README.md for the full operator runbook.
+# Required env: SEPOLIA_RPC, SAFE_ADDRESS (= your admin EOA), plus one of
+# (DEPLOYER_ACCOUNT, DEPLOYER_KEY).
+#
+# See deploy/v1/sepolia/README.md for the full operator runbook and
+# deploy/v1/sepolia/PRIVACY.md for the privacy contract.
 set -euo pipefail
 
 : "${SEPOLIA_RPC:?set Base Sepolia RPC URL (e.g. https://sepolia.base.org)}"
-: "${DEPLOYER_KEY:?set deployer private key (0x-prefixed hex)}"
-: "${SAFE_ADDRESS:?set Gnosis Safe address (upgrade authority + orchestrator multisig)}"
+: "${SAFE_ADDRESS:?set admin EOA address (gets DEFAULT_ADMIN_ROLE + UPGRADER_ROLE; can be any address you control — no Safe required)}"
+
+if [[ -z "${DEPLOYER_ACCOUNT:-}" && -z "${DEPLOYER_KEY:-}" ]]; then
+    echo "error: set DEPLOYER_ACCOUNT=<keystore name> (preferred) or DEPLOYER_KEY=0x... (CI fallback)" >&2
+    echo "        manage keystores via: cast wallet import <name> --interactive" >&2
+    exit 1
+fi
 
 # Resolve key paths relative to this script so it works regardless of pwd.
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -34,6 +49,23 @@ if ! command -v jq >/dev/null 2>&1; then
     exit 1
 fi
 
+# Tor-by-default wrapper. See PRIVACY.md for the rationale.
+ADAMATON_TOR="${ADAMATON_TOR:-1}"
+if [[ "${ADAMATON_TOR}" == "1" ]]; then
+    if ! command -v torsocks >/dev/null 2>&1; then
+        echo "error: ADAMATON_TOR=1 but torsocks not found on PATH" >&2
+        echo "install via: apt install tor torsocks  (Debian/Ubuntu)" >&2
+        echo "         or: brew install tor torsocks  (macOS)" >&2
+        echo "         or: ADAMATON_TOR=0 to bypass Tor (see PRIVACY.md)" >&2
+        exit 1
+    fi
+    TOR_WRAP=(torsocks --)
+    echo ">> ADAMATON_TOR=1: forge + RPC traffic will route through Tor"
+else
+    TOR_WRAP=()
+    echo ">> ADAMATON_TOR=0: forge + RPC traffic will go direct (see PRIVACY.md)"
+fi
+
 # Pre-check: Part A's deploy script must exist.
 # DEPLOY_SCRIPT_REL is overridable so smoke-anvil.sh can point at
 # DeployAnvil.s.sol against chain 31337. Operator runs leave it at the
@@ -49,22 +81,37 @@ fi
 
 cd "${CONTRACTS_DIR}"
 
-# Build the forge invocation. We pass --verify only when an API key is set;
-# otherwise Foundry would warn about empty creds.
+# Build the forge invocation.
 FORGE_ARGS=(
     script "${DEPLOY_SCRIPT_REL}"
     --rpc-url "${SEPOLIA_RPC}"
-    --private-key "${DEPLOYER_KEY}"
     --broadcast
     -vvv
 )
-if [[ -n "${BASESCAN_API_KEY:-}" ]]; then
+
+# Key source: keystore (preferred) or raw env-var key (CI fallback).
+if [[ -n "${DEPLOYER_ACCOUNT:-}" ]]; then
+    FORGE_ARGS+=(--account "${DEPLOYER_ACCOUNT}")
+    if [[ -n "${DEPLOYER_KEY:-}" ]]; then
+        echo "note: both DEPLOYER_ACCOUNT and DEPLOYER_KEY set; keystore wins" >&2
+    fi
+else
+    FORGE_ARGS+=(--private-key "${DEPLOYER_KEY}")
+fi
+
+# Verification: opt-in only. PRIVACY.md explains the leak.
+if [[ "${BASESCAN_VERIFY:-0}" == "1" ]]; then
+    if [[ -z "${BASESCAN_API_KEY:-}" ]]; then
+        echo "error: BASESCAN_VERIFY=1 requires BASESCAN_API_KEY set" >&2
+        exit 1
+    fi
     FORGE_ARGS+=(--verify --etherscan-api-key "${BASESCAN_API_KEY}")
+    echo "note: BASESCAN_VERIFY=1 — bytecode + metadata will be sent to Basescan (see PRIVACY.md)" >&2
 fi
 
 echo ">> Deploying v1.0 contracts via ${DEPLOY_SCRIPT_REL} (chain id ${CHAIN_ID})..."
-echo ">> SAFE_ADDRESS=${SAFE_ADDRESS}"
-SAFE_ADDRESS="${SAFE_ADDRESS}" forge "${FORGE_ARGS[@]}"
+echo ">> SAFE_ADDRESS=${SAFE_ADDRESS}  (admin EOA — gets DEFAULT_ADMIN_ROLE + UPGRADER_ROLE)"
+SAFE_ADDRESS="${SAFE_ADDRESS}" "${TOR_WRAP[@]}" forge "${FORGE_ARGS[@]}"
 
 # Parse the broadcast log. Script base name (e.g. DeploySepolia.s.sol) is
 # the directory key forge uses.

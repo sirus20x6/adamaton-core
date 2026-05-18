@@ -62,16 +62,21 @@ if ! cast chain-id --rpc-url "${RPC}" >/dev/null 2>&1; then
 fi
 
 echo ">> smoke: running deploy.sh against Anvil"
+# Anvil is local — force ADAMATON_TOR=0 to avoid routing through Tor
+# (the SOCKS5 path would fail against 127.0.0.1 anyway). Use the raw
+# private key path; keystore prompting would block the smoke run.
 SEPOLIA_RPC="${RPC}" \
 DEPLOYER_KEY="${ANVIL_KEY}" \
 SAFE_ADDRESS="${ANVIL_ADDR}" \
 DEPLOY_SCRIPT_REL="script/DeployAnvil.s.sol" \
 CHAIN_ID=31337 \
+ADAMATON_TOR=0 \
     "${SCRIPT_DIR}/deploy.sh"
 
 echo ">> smoke: running bootstrap.sh against Anvil"
 SEPOLIA_RPC="${RPC}" \
 FOUNDER_PRIVATE_KEY="${ANVIL_KEY}" \
+ADAMATON_TOR=0 \
     "${SCRIPT_DIR}/bootstrap.sh"
 
 echo ">> smoke: verifying on-chain state via cast"

@@ -15,8 +15,10 @@
 ## Addresses
 
 - **Deployer EOA:** `0x...`
-- **Gnosis Safe (upgrade authority + orchestrator multisig):** `0x...`
+- **Admin EOA (`SAFE_ADDRESS` — holds `DEFAULT_ADMIN_ROLE` + `UPGRADER_ROLE`):** `0x...`
 - **Founder address (if separate from deployer):** `0x...`
+- **Routed via Tor (`ADAMATON_TOR`):** `1` / `0`
+- **Basescan verification submitted (`BASESCAN_VERIFY`):** `1` / `0`
 
 ## Contracts (UUPS proxies)
 
@@ -68,6 +70,6 @@ $ cast call $LEDGER "getStake(address)(uint256,uint256)" $FOUNDER --rpc-url $SEP
 
 ## Rollback / incident-response status
 
-- **Safe signers cold-stored?** yes / no
-- **Pause hook tested via Safe?** yes / no (note tx hash if yes)
-- **Upgrade dry-run executed?** yes / no
+- **Admin EOA keystore backed up off-machine?** yes / no
+- **Upgrade dry-run executed via `upgradeToAndCall` on a test impl?** yes / no
+- **Founder key rotation rehearsed?** yes / no
