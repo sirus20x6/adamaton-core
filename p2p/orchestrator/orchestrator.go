@@ -13,12 +13,16 @@
 package orchestrator
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/ethereum/go-ethereum/crypto"
+
 	"github.com/sirus20x6/adamaton-core/p2p/iface"
+	"github.com/sirus20x6/adamaton-core/p2p/stealth"
 	"github.com/sirus20x6/adamaton-core/p2p/types"
 )
 
@@ -78,6 +82,17 @@ type OrchestratorConfig struct {
 	//
 	// Default false (v1.0 inline-settlement behavior).
 	DeferSettlement bool
+
+	// StealthMode (Phase 8.2) — when true AND a Job carries a
+	// non-empty StealthMetaAddress, the orchestrator derives a
+	// one-time ERC-5564 stealth address per job and calls
+	// Ledger.CommitStealth between LockForJob and audit. The
+	// eventual on-chain settlement transparently routes payment
+	// through the stealth path. Jobs WITHOUT a StealthMetaAddress
+	// fall through to the v1.0 worker-EOA payment path even when
+	// StealthMode is true — the publisher opts in per-job by
+	// supplying the worker's meta-address.
+	StealthMode bool
 }
 
 // defaultStakeMultiplier is used when a job category isn't present in
@@ -279,6 +294,20 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 			"error":       err.Error(),
 		})
 		return outcome, wrapped
+	}
+
+	// Step 4.5 (Phase 8.2): if stealth mode is on AND the publisher
+	// supplied a worker meta-address, derive a one-time stealth
+	// address + commit it to the ledger. The eventual SettleJob will
+	// transparently route payment through the stealth path. Errors
+	// here are non-fatal — the orchestrator continues with the v1.0
+	// worker-EOA payment path so a transient RPC issue can't strand
+	// the lock.
+	if o.Config.StealthMode && len(job.StealthMetaAddress) > 0 {
+		if commitErr := o.commitStealthForJob(job); commitErr != nil {
+			slog.Warn("orchestrator: stealth commit failed; falling back to worker-EOA payment",
+				"job", string(job.ID), "err", commitErr)
+		}
 	}
 
 	// Step 5: Execute. If the provider errors, the lock must be released
@@ -712,4 +741,59 @@ func (o *Orchestrator) emit(kind string, payload map[string]any) {
 	if err := o.Federation.EmitEvent(ev); err != nil {
 		slog.Warn("telemetry emit failed", "kind", kind, "err", err)
 	}
+}
+
+// commitStealthForJob derives a one-time ERC-5564 stealth address from
+// the worker's meta-address attached to the job and commits it to the
+// ledger. Called only when OrchestratorConfig.StealthMode is true and
+// job.StealthMetaAddress is non-empty.
+//
+// The metadata blob committed on-chain is the single-byte view tag
+// (scheme 0x01 requirement) plus the jobId bytes as a publisher-side
+// hint so worker scanners can cheaply correlate the announcement
+// with the inflight job. App-specific extras land here later if the
+// orchestrator grows a richer payload format.
+func (o *Orchestrator) commitStealthForJob(job types.Job) error {
+	meta, err := stealth.ParseMetaAddress(string(job.StealthMetaAddress))
+	if err != nil {
+		// Not a string form — try as raw bytes (66-byte
+		// compressed(S)||compressed(V)).
+		if len(job.StealthMetaAddress) != stealth.MetaAddressLen {
+			return fmt.Errorf("stealth meta-address: %w", err)
+		}
+		// hex-encode and re-parse so we use a single decode path.
+		meta, err = stealth.ParseMetaAddress("0x" + hex.EncodeToString(job.StealthMetaAddress))
+		if err != nil {
+			return fmt.Errorf("stealth meta-address bytes: %w", err)
+		}
+	}
+	ann, err := stealth.DeriveStealthAddress(meta)
+	if err != nil {
+		return fmt.Errorf("derive stealth address: %w", err)
+	}
+
+	// Metadata layout (scheme 0x01): view-tag byte followed by the
+	// 32-byte jobId. Workers' scanners short-circuit on the tag; the
+	// jobId hint costs them nothing extra and lets the dashboard's
+	// stealth-announcements view correlate with audit outcomes.
+	jobIDHash := crypto.Keccak256([]byte(string(job.ID)))
+	metadata := make([]byte, 0, 1+len(jobIDHash))
+	metadata = append(metadata, ann.ViewTag)
+	metadata = append(metadata, jobIDHash...)
+
+	if err := o.Ledger.CommitStealth(
+		job.ID,
+		ann.StealthAddress.Bytes(),
+		stealth.SchemeSECP256K1,
+		ann.EphemeralPubKey,
+		metadata,
+	); err != nil {
+		return fmt.Errorf("ledger.CommitStealth: %w", err)
+	}
+	o.emit("stealth_committed", map[string]any{
+		"job":             string(job.ID),
+		"stealth_address": ann.StealthAddress.Hex(),
+		"view_tag":        fmt.Sprintf("0x%02x", ann.ViewTag),
+	})
+	return nil
 }

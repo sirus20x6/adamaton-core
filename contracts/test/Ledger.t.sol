@@ -895,6 +895,124 @@ contract LedgerTest is Test {
         (uint256 stealthAvail,) = ledger.getStake(address(0xDECAF));
         assertEq(stealthAvail, 0, "stealth must not be credited on revert");
     }
+
+    // ──────────────────────────────────────────────────────────────────
+    // Phase 8.2 PR 5 — commit + transparent dispatch
+    // ──────────────────────────────────────────────────────────────────
+
+    function test_commitStealth_happyPath() public {
+        address mock = _deployMockAnnouncer();
+        vm.prank(safe);
+        ledger.setStealthAnnouncer(mock);
+
+        bytes32 jobId = keccak256("commit-happy");
+        _seedAndLock(1 ether, 2 ether, jobId);
+
+        address stealthAddr = address(0xDECAF);
+        vm.prank(orchestrator);
+        ledger.commitStealth(
+            jobId, stealthAddr, 1, hex"020102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20", hex"7a"
+        );
+
+        assertTrue(ledger.isStealthCommitted(jobId), "exists flag should be true");
+    }
+
+    function test_commitStealth_revertsForUnauthorized() public {
+        bytes32 jobId = keccak256("commit-unauth");
+        _seedAndLock(1 ether, 2 ether, jobId);
+        vm.prank(carol);
+        vm.expectRevert();
+        ledger.commitStealth(jobId, address(0xDECAF), 1, hex"02", hex"7a");
+    }
+
+    function test_commitStealth_revertsWhenJobUnknown() public {
+        bytes32 jobId = keccak256("commit-unknown");
+        vm.prank(orchestrator);
+        vm.expectRevert(abi.encodeWithSelector(Ledger.UnknownJob.selector, jobId));
+        ledger.commitStealth(jobId, address(0xDECAF), 1, hex"02", hex"7a");
+    }
+
+    function test_commitStealth_revertsOnZeroStealthAddress() public {
+        bytes32 jobId = keccak256("commit-zero");
+        _seedAndLock(1 ether, 2 ether, jobId);
+        vm.prank(orchestrator);
+        vm.expectRevert(Ledger.InvalidStealthAddress.selector);
+        ledger.commitStealth(jobId, address(0), 1, hex"02", hex"7a");
+    }
+
+    function test_commitStealth_revertsWhenAlreadySet() public {
+        bytes32 jobId = keccak256("commit-twice");
+        _seedAndLock(1 ether, 2 ether, jobId);
+        vm.startPrank(orchestrator);
+        ledger.commitStealth(jobId, address(0xDECAF), 1, hex"02", hex"7a");
+        vm.expectRevert(abi.encodeWithSelector(Ledger.StealthCommitAlreadySet.selector, jobId));
+        ledger.commitStealth(jobId, address(0xBEEF), 1, hex"02", hex"7a");
+        vm.stopPrank();
+    }
+
+    function test_settleJob_dispatchesToStealth_whenCommitExists() public {
+        // The whole point of PR 5: Audit.sol calls settleJob unchanged,
+        // and Ledger transparently routes to the stealth path.
+        address mock = _deployMockAnnouncer();
+        vm.prank(safe);
+        ledger.setStealthAnnouncer(mock);
+
+        bytes32 jobId = keccak256("dispatch");
+        _seedAndLock(1 ether, 2 ether, jobId);
+
+        address stealthAddr = address(0xDECAF);
+        vm.prank(orchestrator);
+        ledger.commitStealth(
+            jobId,
+            stealthAddr,
+            1,
+            hex"020102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+            hex"7adeadbeef"
+        );
+
+        vm.prank(audit);
+        ledger.settleJob(jobId, 200);
+
+        // gross=2 ether; networkTax 1% = 0.02; poolTax 2% = 0.04; paid = 1.94
+        (uint256 stealthAvail,) = ledger.getStake(stealthAddr);
+        assertEq(stealthAvail, 1.94 ether, "stealth address received the payment");
+
+        // Worker got stake back, not paid.
+        (uint256 aAvail,) = ledger.getStake(alice);
+        assertEq(aAvail, 10 ether, "alice got stake back, not paid");
+
+        // Announcer fired + commit consumed.
+        assertEq(MockStealthAnnouncer(mock).callCount(), 1, "announce should fire");
+        assertEq(
+            MockStealthAnnouncer(mock).lastStealthAddress(),
+            stealthAddr,
+            "announce target"
+        );
+        assertFalse(
+            ledger.isStealthCommitted(jobId),
+            "commit should be cleared after settlement"
+        );
+    }
+
+    function test_settleJob_takesWorkerPath_whenNoCommit() public {
+        // No commit = old behaviour: pay the worker's EOA. Sanity-check
+        // that the dispatch path doesn't break the v1.0 default.
+        bytes32 jobId = keccak256("dispatch-no-commit");
+        uint256 stake = 1 ether;
+        uint256 gross = 2 ether;
+        _seedAndLock(stake, gross, jobId);
+
+        vm.prank(audit);
+        uint256 paid = ledger.settleJob(jobId, 0);
+
+        uint256 expectedNetworkTax = (gross * 100) / BPS;
+        uint256 expectedPaid = gross - expectedNetworkTax;
+        assertEq(paid, expectedPaid, "paid mismatch");
+
+        // Worker EOA got the payment (10 seeded - 1 stake + 1 stake + payment).
+        (uint256 aAvail,) = ledger.getStake(alice);
+        assertEq(aAvail, 10 ether + expectedPaid, "alice should be paid");
+    }
 }
 
 /// @dev Test-only stub: records the most recent announce() call so the

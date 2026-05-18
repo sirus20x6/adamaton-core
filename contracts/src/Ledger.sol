@@ -53,6 +53,20 @@ contract Ledger is
         uint256 grossWei;
     }
 
+    /// @notice Publisher-committed stealth-payment recipient for a job.
+    ///         Set via `commitStealth` (ORCHESTRATOR_ROLE) AFTER
+    ///         `lockForJob` and BEFORE the dispute window closes. If
+    ///         present at `settleJob` time, the contract auto-routes
+    ///         the worker's payment to the stealth address + fires
+    ///         Announce — no Audit.sol changes required.
+    struct StealthCommit {
+        address stealthAddress;
+        uint256 schemeId;
+        bytes ephemeralPubKey;
+        bytes metadata;
+        bool exists; // sentinel; struct equality vs default {} isn't free
+    }
+
     mapping(address node => uint256) public availableWei;
     mapping(bytes32 jobId => LockRec) public locks;
     mapping(address node => uint256) public lockedWei;
@@ -71,7 +85,17 @@ contract Ledger is
     ///         needed.
     address public stealthAnnouncer;
 
-    uint256[43] private _gap; // was 44 in v1.0
+    /// @notice Phase 8.2 PR 5 — publisher-supplied stealth bits the
+    ///         orchestrator commits at job-lock time. When set,
+    ///         `settleJob` transparently dispatches to the stealth
+    ///         payment path. Cleared on consumption so a re-lock under
+    ///         the same jobId (if ever allowed) starts fresh.
+    /// @dev    Consumes one slot from `_gap`; layout-safe (the slot
+    ///         was zero pre-upgrade, so `stealthCommits[jobId].exists`
+    ///         reads as false for any pre-existing job).
+    mapping(bytes32 jobId => StealthCommit) public stealthCommits;
+
+    uint256[42] private _gap; // was 43 after PR 4, 44 in v1.0
 
     // ──────────────────────────────────────────────────────────────────
     // Events
@@ -113,6 +137,11 @@ contract Ledger is
         uint256 networkTaxWei,
         uint256 poolTaxWei
     );
+    /// @notice Emitted by `commitStealth` — the orchestrator has
+    ///         pre-committed the publisher's stealth payment target
+    ///         for `jobId`. `settleJob` will auto-dispatch to the
+    ///         stealth payment path when this commitment exists.
+    event StealthCommitted(bytes32 indexed jobId, address indexed stealthAddress);
     /// @notice Emitted when DEFAULT_ADMIN_ROLE force-releases a stranded lock
     ///         via `adminReleaseFromJob`. Both parties receive their full
     ///         original deposits; no slash, no settle, no tax. v1.2.
@@ -143,6 +172,7 @@ contract Ledger is
     error InvalidStealthAddress();
     error StealthAnnouncerNotSet();
     error AnnounceCallFailed(bytes returndata);
+    error StealthCommitAlreadySet(bytes32 jobId);
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -368,6 +398,35 @@ contract Ledger is
         onlyRole(AUDIT_ROLE)
         returns (uint256 paidWei)
     {
+        // Phase 8.2 dispatch — if the orchestrator pre-committed a
+        // stealth payment for this jobId, route through the stealth
+        // path automatically. Audit.sol is unchanged: it still calls
+        // Ledger.settleJob(jobId, poolTaxBps), and the contract
+        // transparently delivers payment to the publisher's chosen
+        // stealth address. Commit consumed (deleted) on use.
+        StealthCommit storage c = stealthCommits[jobId];
+        if (c.exists) {
+            // Pull the commit into memory before deletion + dispatch.
+            address stealthAddress = c.stealthAddress;
+            uint256 schemeId = c.schemeId;
+            bytes memory ephemeralPubKey = c.ephemeralPubKey;
+            bytes memory metadata = c.metadata;
+            delete stealthCommits[jobId];
+            return _settleStealth(
+                jobId, stealthAddress, schemeId, ephemeralPubKey, metadata, poolTaxBps
+            );
+        }
+        return _settleWorker(jobId, poolTaxBps);
+    }
+
+    /// @dev Internal implementation of the clean-settlement path that
+    ///      pays the worker's EOA. Split out of `settleJob` so the
+    ///      stealth-dispatch fast path can re-use the entry point
+    ///      without recursing through onlyRole.
+    function _settleWorker(bytes32 jobId, uint16 poolTaxBps)
+        internal
+        returns (uint256 paidWei)
+    {
         uint16 netBps = networkTaxBps;
         uint32 combined = uint32(netBps) + uint32(poolTaxBps);
         if (combined > MAX_COMBINED_TAX_BPS) {
@@ -502,19 +561,87 @@ contract Ledger is
         onlyRole(AUDIT_ROLE)
         returns (uint256 paidWei)
     {
-        if (s.stealthAddress == address(0)) revert InvalidStealthAddress();
+        // If a publisher-supplied commit exists, prefer it (the commit
+        // is the source of truth — an external caller can't override
+        // the pre-committed recipient). Otherwise honour the caller's
+        // inline args.
+        if (stealthCommits[s.jobId].exists) {
+            delete stealthCommits[s.jobId];
+        }
+        return _settleStealth(
+            s.jobId,
+            s.stealthAddress,
+            s.schemeId,
+            s.ephemeralPubKey,
+            s.metadata,
+            s.poolTaxBps
+        );
+    }
+
+    /// @notice Returns whether a stealth commit currently exists for
+    ///         `jobId`. Off-chain consumers (orchestrator, monitor)
+    ///         and tests use this in lieu of destructuring the full
+    ///         stealthCommits getter, which hits solc's stack-depth
+    ///         limit when both bytes fields are pulled out.
+    function isStealthCommitted(bytes32 jobId) external view returns (bool) {
+        return stealthCommits[jobId].exists;
+    }
+
+    /// @notice Phase 8.2 PR 5 — the orchestrator pre-commits a stealth
+    ///         recipient for `jobId` between `lockForJob` and the
+    ///         dispute window closing. When `settleJob` later fires,
+    ///         the contract transparently routes payment to
+    ///         `stealthAddress` and emits Announce in the same tx.
+    /// @dev    Must come after `lockForJob` (the job must exist) and
+    ///         before settlement (the commit must not already be set —
+    ///         one commit per job, no override).
+    function commitStealth(
+        bytes32 jobId,
+        address stealthAddress,
+        uint256 schemeId,
+        bytes calldata ephemeralPubKey,
+        bytes calldata metadata
+    ) external onlyRole(ORCHESTRATOR_ROLE) {
+        if (stealthAddress == address(0)) revert InvalidStealthAddress();
+        if (locks[jobId].worker == address(0)) revert UnknownJob(jobId);
+        if (stealthCommits[jobId].exists) revert StealthCommitAlreadySet(jobId);
+
+        stealthCommits[jobId] = StealthCommit({
+            stealthAddress: stealthAddress,
+            schemeId: schemeId,
+            ephemeralPubKey: ephemeralPubKey,
+            metadata: metadata,
+            exists: true
+        });
+        emit StealthCommitted(jobId, stealthAddress);
+    }
+
+    /// @dev Internal stealth-settlement primitive. Same accounting as
+    ///      `_settleWorker` but credits `stealthAddress` and emits an
+    ///      Announce via the configured announcer. Takes `memory`
+    ///      bytes so both the external (calldata) and dispatched
+    ///      (storage→memory) entry points can share one body.
+    function _settleStealth(
+        bytes32 jobId,
+        address stealthAddress,
+        uint256 schemeId,
+        bytes memory ephemeralPubKey,
+        bytes memory metadata,
+        uint16 poolTaxBps
+    ) internal returns (uint256 paidWei) {
+        if (stealthAddress == address(0)) revert InvalidStealthAddress();
         if (stealthAnnouncer == address(0)) revert StealthAnnouncerNotSet();
 
         uint16 netBps = networkTaxBps;
-        if (uint32(netBps) + uint32(s.poolTaxBps) > MAX_COMBINED_TAX_BPS) {
-            revert CombinedTaxTooHigh(netBps, s.poolTaxBps, MAX_COMBINED_TAX_BPS);
+        if (uint32(netBps) + uint32(poolTaxBps) > MAX_COMBINED_TAX_BPS) {
+            revert CombinedTaxTooHigh(netBps, poolTaxBps, MAX_COMBINED_TAX_BPS);
         }
 
-        LockRec memory rec = locks[s.jobId];
-        if (rec.worker == address(0)) revert UnknownJob(s.jobId);
+        LockRec memory rec = locks[jobId];
+        if (rec.worker == address(0)) revert UnknownJob(jobId);
 
         uint256 networkTaxWei = Math.mulDiv(rec.grossWei, netBps, BPS_DENOM);
-        uint256 poolTaxWei = Math.mulDiv(rec.grossWei, s.poolTaxBps, BPS_DENOM);
+        uint256 poolTaxWei = Math.mulDiv(rec.grossWei, poolTaxBps, BPS_DENOM);
         paidWei = rec.grossWei - networkTaxWei - poolTaxWei;
 
         // Release worker stake — clean path, same as settleJob.
@@ -526,9 +653,9 @@ contract Ledger is
         }
 
         // Pay the STEALTH ADDRESS, not the worker's EOA — the load-
-        // bearing privacy delta vs settleJob.
+        // bearing privacy delta vs _settleWorker.
         if (paidWei > 0) {
-            availableWei[s.stealthAddress] += paidWei;
+            availableWei[stealthAddress] += paidWei;
         }
 
         uint256 reserveDelta = networkTaxWei + poolTaxWei;
@@ -536,28 +663,33 @@ contract Ledger is
             insuranceReserveWei += reserveDelta;
         }
 
-        delete locks[s.jobId];
+        delete locks[jobId];
 
         emit JobSettledToStealth(
-            s.jobId, rec.worker, s.stealthAddress, paidWei, networkTaxWei, poolTaxWei
+            jobId, rec.worker, stealthAddress, paidWei, networkTaxWei, poolTaxWei
         );
 
-        _emitAnnounce(s);
+        _emitAnnounce(stealthAddress, schemeId, ephemeralPubKey, metadata);
     }
 
     /// @dev Low-level call into the configured announcer so Ledger stays
     ///      loosely coupled with the StealthAnnouncer contract — the
     ///      announcer can be redeployed (new scheme, new event sig)
-    ///      without re-upgrading Ledger. Split out of settleJobToStealth
+    ///      without re-upgrading Ledger. Split out of `_settleStealth`
     ///      to keep that function under solc's stack-depth limit.
-    function _emitAnnounce(StealthSettlement calldata s) internal {
+    function _emitAnnounce(
+        address stealthAddress,
+        uint256 schemeId,
+        bytes memory ephemeralPubKey,
+        bytes memory metadata
+    ) internal {
         (bool ok, bytes memory ret) = stealthAnnouncer.call(
             abi.encodeWithSignature(
                 "announce(uint256,address,bytes,bytes)",
-                s.schemeId,
-                s.stealthAddress,
-                s.ephemeralPubKey,
-                s.metadata
+                schemeId,
+                stealthAddress,
+                ephemeralPubKey,
+                metadata
             )
         );
         if (!ok) {

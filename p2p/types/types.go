@@ -61,6 +61,16 @@ type Job struct {
 	OfferedAt time.Time
 	Publisher NodeID
 	Worker    NodeID // set on acceptance
+
+	// StealthMetaAddress (Phase 8.2) is the recipient worker's ERC-5564
+	// stealth meta-address — raw 66 bytes: compressed(S) || compressed(V),
+	// OR the "st:eth:0x<132-hex>" / "0x<132-hex>" string form. When
+	// non-empty AND OrchestratorConfig.StealthMode is true, the
+	// orchestrator derives a one-time stealth address per job and
+	// commits it to the on-chain ledger so the eventual settlement
+	// routes payment through the stealth path. nil/empty = use the
+	// worker's EOA (v1.0 behaviour, default).
+	StealthMetaAddress []byte
 }
 
 type JobReceipt struct {

@@ -1,14 +1,26 @@
 package orchestrator
 
 import (
+	"crypto/ecdsa"
 	"errors"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/crypto"
+
 	"github.com/sirus20x6/adamaton-core/p2p/iface"
+	"github.com/sirus20x6/adamaton-core/p2p/stealth"
 	"github.com/sirus20x6/adamaton-core/p2p/types"
 )
+
+// cryptoGenerateKey + stealthPackMetaAddress are test-only aliases for
+// the upstream stealth-stack functions, kept here so the new
+// stealth-mode tests stay readable without ten import lines.
+func cryptoGenerateKey() (*ecdsa.PrivateKey, error) { return crypto.GenerateKey() }
+func stealthPackMetaAddress(s, v *ecdsa.PublicKey) (stealth.MetaAddress, error) {
+	return stealth.PackMetaAddress(s, v)
+}
 
 // ---------- Inline stubs (no testharness dependency) ----------
 
@@ -56,11 +68,12 @@ type fakeLedger struct {
 
 	// locks tracks the escrowed stake (worker's leg) per job. The
 	// publisher's gross leg is tracked separately on the lockCall.
-	locks     map[types.JobID]types.Gwei
-	reserve   types.Gwei
-	settles   []settleCall
-	releases  []releaseCall
-	lockCalls []lockCall
+	locks          map[types.JobID]types.Gwei
+	stealthCommits map[types.JobID]fakeStealthCommit
+	reserve        types.Gwei
+	settles        []settleCall
+	releases       []releaseCall
+	lockCalls      []lockCall
 }
 
 func newFakeLedger() *fakeLedger {
@@ -134,6 +147,28 @@ func (f *fakeLedger) NetworkTaxRate() (float64, error)                         {
 func (f *fakeLedger) UpdateNetworkTaxRate(newRate float64) error               { f.netTax = newRate; return nil }
 func (f *fakeLedger) InsuranceReserve() (types.Gwei, error)                    { return f.reserve, nil }
 func (f *fakeLedger) PayoutFromReserve(types.NodeID, types.Gwei, string) error { return nil }
+
+// CommitStealth records the call so tests can assert the orchestrator
+// fired the right stealth-commitment after lockForJob.
+func (f *fakeLedger) CommitStealth(jobID types.JobID, stealthAddress []byte, schemeID uint8, ephemeralPubKey, metadata []byte) error {
+	if f.stealthCommits == nil {
+		f.stealthCommits = make(map[types.JobID]fakeStealthCommit)
+	}
+	f.stealthCommits[jobID] = fakeStealthCommit{
+		stealthAddress:  append([]byte(nil), stealthAddress...),
+		schemeID:        schemeID,
+		ephemeralPubKey: append([]byte(nil), ephemeralPubKey...),
+		metadata:        append([]byte(nil), metadata...),
+	}
+	return nil
+}
+
+type fakeStealthCommit struct {
+	stealthAddress  []byte
+	schemeID        uint8
+	ephemeralPubKey []byte
+	metadata        []byte
+}
 
 var _ iface.LedgerEngine = (*fakeLedger)(nil)
 
@@ -952,5 +987,107 @@ func TestSubmit_TelemetrySequence(t *testing.T) {
 		if kinds[i] != w {
 			t.Errorf("telemetry[%d]: got %q want %q (full=%v)", i, kinds[i], w, kinds)
 		}
+	}
+}
+
+// TestOrchestrator_StealthMode_CommitsBetweenLockAndAudit: when
+// StealthMode is on AND Job.StealthMetaAddress is non-empty, the
+// orchestrator derives a one-time stealth address from the meta-address
+// and calls Ledger.CommitStealth between LockForJob and the audit step.
+// The downstream on-chain settle will route through the stealth path
+// transparently. Tests fakeLedger records the commit so we can assert
+// the orchestrator fired the right call with the right shape.
+func TestOrchestrator_StealthMode_CommitsBetweenLockAndAudit(t *testing.T) {
+	// Bootstrap a worker's stealth keypair → meta-address. Pure
+	// off-chain crypto; same path adamaton-wallet stealth gen takes.
+	spending, err := cryptoGenerateKey()
+	if err != nil {
+		t.Fatalf("gen spending key: %v", err)
+	}
+	viewing, err := cryptoGenerateKey()
+	if err != nil {
+		t.Fatalf("gen viewing key: %v", err)
+	}
+	meta, err := stealthPackMetaAddress(&spending.PublicKey, &viewing.PublicKey)
+	if err != nil {
+		t.Fatalf("pack meta: %v", err)
+	}
+
+	o, l, a, _, _ := newTestOrchestrator(t)
+	o.Config.StealthMode = true
+	a.audited = true
+	a.pass = true
+
+	job := makeJob("job-stealth-mode", 10*types.ETH)
+	job.StealthMetaAddress = meta[:]
+	out, err := o.Submit(job)
+	if err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+	if out.Error != nil {
+		t.Fatalf("Outcome.Error = %v", out.Error)
+	}
+
+	// Assert the orchestrator called CommitStealth for our jobId.
+	c, ok := l.stealthCommits[job.ID]
+	if !ok {
+		t.Fatalf("CommitStealth was not called for job %s", job.ID)
+	}
+	if len(c.stealthAddress) != 20 {
+		t.Errorf("stealthAddress length: got %d want 20", len(c.stealthAddress))
+	}
+	if c.schemeID != 1 {
+		t.Errorf("schemeID: got %d want 1", c.schemeID)
+	}
+	if len(c.ephemeralPubKey) != 33 {
+		t.Errorf("ephemeralPubKey length: got %d want 33 (compressed secp256k1)", len(c.ephemeralPubKey))
+	}
+	if len(c.metadata) < 1 {
+		t.Fatalf("metadata length: got %d, want >= 1 (view tag)", len(c.metadata))
+	}
+}
+
+// TestOrchestrator_StealthMode_OffByDefault: with StealthMode false,
+// even a job that carries a meta-address gets the v1.0 worker-EOA
+// payment path — no CommitStealth call fires.
+func TestOrchestrator_StealthMode_OffByDefault(t *testing.T) {
+	spending, _ := cryptoGenerateKey()
+	viewing, _ := cryptoGenerateKey()
+	meta, _ := stealthPackMetaAddress(&spending.PublicKey, &viewing.PublicKey)
+
+	o, l, a, _, _ := newTestOrchestrator(t)
+	// StealthMode defaults to false.
+	a.audited = true
+	a.pass = true
+
+	job := makeJob("job-stealth-off", 10*types.ETH)
+	job.StealthMetaAddress = meta[:]
+	if _, err := o.Submit(job); err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+	if len(l.stealthCommits) != 0 {
+		t.Errorf("CommitStealth must not fire when StealthMode is false; got commits=%v",
+			l.stealthCommits)
+	}
+}
+
+// TestOrchestrator_StealthMode_NoMetaAddress_Fallback: when the publisher
+// hasn't supplied a meta-address (e.g. recipient hasn't published one
+// yet), the orchestrator skips the stealth commit entirely rather than
+// stranding the job — the v1.0 worker-EOA path takes over.
+func TestOrchestrator_StealthMode_NoMetaAddress_Fallback(t *testing.T) {
+	o, l, a, _, _ := newTestOrchestrator(t)
+	o.Config.StealthMode = true
+	a.audited = true
+	a.pass = true
+
+	job := makeJob("job-stealth-nometa", 10*types.ETH)
+	// job.StealthMetaAddress left nil — no commit should fire.
+	if _, err := o.Submit(job); err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+	if len(l.stealthCommits) != 0 {
+		t.Errorf("CommitStealth must not fire when StealthMetaAddress is empty; got commits=%v",
+			l.stealthCommits)
 	}
 }

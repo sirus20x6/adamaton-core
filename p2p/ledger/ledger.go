@@ -353,3 +353,13 @@ func (e *LedgerEngine) PayoutFromReserve(to types.NodeID, amount types.Money, re
 	})
 	return nil
 }
+
+// CommitStealth is a no-op for the in-memory ledger — there's no
+// on-chain settle path to dispatch through, and the existing
+// orchestrator unit tests aren't testing stealth-routing behaviour
+// against this implementation (that's the eth-backed e2e harness's
+// job). Returning nil keeps the interface satisfied without
+// growing in-memory state for a v1.0-era surface.
+func (e *LedgerEngine) CommitStealth(jobID types.JobID, stealthAddress []byte, schemeID uint8, ephemeralPubKey, metadata []byte) error {
+	return nil
+}
