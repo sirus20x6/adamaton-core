@@ -94,7 +94,10 @@ if [[ "${ADAMATON_TOR}" == "1" ]]; then
         echo "install via: apt install tor torsocks (or set ADAMATON_TOR=0 to bypass)" >&2
         exit 1
     fi
-    TOR_WRAP=(torsocks --)
+    # torsocks 2.5+ does not accept `--` as an option terminator; it
+    # treats `--` as a literal command name. Pass the wrapped command
+    # directly.
+    TOR_WRAP=(torsocks)
     echo ">> ADAMATON_TOR=1: bootstrap CLI + RPC traffic will route through Tor"
 else
     TOR_WRAP=()
