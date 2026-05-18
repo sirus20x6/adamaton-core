@@ -453,7 +453,18 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 	}
 
 	// Step 10: Update reputation from the audit outcome.
-	if audited && auditOutcome != nil {
+	//
+	// In DeferSettlement mode the on-chain Audit.finalize call (run
+	// by finalize-bot after the dispute window) cascades to
+	// Federation.onAuditOutcome inside the same tx — see Audit.sol's
+	// finalize() near the IFederationMin(federation).onAuditOutcome
+	// line. Calling it inline here from the orchestrator's signer
+	// would be (a) duplicate and (b) against an eth-backed Federation
+	// it reverts unconditionally because the signer doesn't hold
+	// AUDIT_ROLE (only the Audit contract does). Skip in defer mode;
+	// the rep update lands at finalize. The in-memory federation
+	// path used by tests still needs the inline call.
+	if audited && auditOutcome != nil && !o.Config.DeferSettlement {
 		if err := o.Federation.OnAuditOutcome(*auditOutcome); err != nil {
 			slog.Warn("failed to apply audit outcome to reputation",
 				"job", string(job.ID), "audit_id", string(auditOutcome.ID), "err", err)
