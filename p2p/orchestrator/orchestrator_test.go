@@ -1091,3 +1091,214 @@ func TestOrchestrator_StealthMode_NoMetaAddress_Fallback(t *testing.T) {
 			l.stealthCommits)
 	}
 }
+
+// ---------- ReputationVerifier stub (Phase 8.3 PR 6) ----------
+
+// fakeRepVerifier records every Verify call so tests can assert
+// the orchestrator forwarded the right public inputs. Behaviour is
+// driven by the public fields.
+type fakeRepVerifier struct {
+	mu          sync.Mutex
+	verifyErr   error // injected error path
+	verifyCalls []fakeRepVerifyCall
+	vkHash      [32]byte
+}
+
+type fakeRepVerifyCall struct {
+	proof          []byte
+	commitmentRoot [32]byte
+	minPasses      uint8
+	maxSeverityBps uint16
+	contextHash    [32]byte
+}
+
+func (f *fakeRepVerifier) Verify(
+	proof []byte,
+	commitmentRoot [32]byte,
+	minAuditedPasses uint8,
+	maxSeverityBps uint16,
+	contextHash [32]byte,
+) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.verifyCalls = append(f.verifyCalls, fakeRepVerifyCall{
+		proof:          append([]byte(nil), proof...),
+		commitmentRoot: commitmentRoot,
+		minPasses:      minAuditedPasses,
+		maxSeverityBps: maxSeverityBps,
+		contextHash:    contextHash,
+	})
+	return f.verifyErr
+}
+
+func (f *fakeRepVerifier) VerificationKeyHash() ([32]byte, error) {
+	return f.vkHash, nil
+}
+
+var _ iface.ReputationVerifier = (*fakeRepVerifier)(nil)
+
+// TestOrchestrator_ZKReputationMode_VerifiesAndProceeds: when
+// ZKReputationMode is on AND the Job carries a proof, the
+// orchestrator calls ReputationVerifier.Verify with the right
+// inputs and proceeds to lockForJob / audit / settle without
+// touching Federation.EffectiveReputationCap.
+func TestOrchestrator_ZKReputationMode_VerifiesAndProceeds(t *testing.T) {
+	o, _, a, f, _ := newTestOrchestrator(t)
+	rv := &fakeRepVerifier{}
+	o.ReputationVerifier = rv
+	o.Config.ZKReputationMode = true
+	a.audited = true
+	a.pass = true
+
+	// Set federation's repCap explicitly to 0 so the v1.0 path
+	// would reject this job — if the ZK path doesn't fire, the
+	// test fails with ErrReputationCapInsufficient and we know
+	// federation was consulted.
+	f.repCap = 0
+
+	job := makeJob("job-zkrep-ok", 10*types.ETH)
+	var root [32]byte
+	root[0] = 0x42
+	job.ZKReputationProof = []byte{0x01, 0x02, 0x03}
+	job.ZKReputationCommitmentRoot = root
+	job.ZKReputationMinPasses = 5
+	job.ZKReputationMaxSeverityBps = 750
+	var ctxHash [32]byte
+	ctxHash[31] = 0x99
+	job.ZKReputationContextHash = ctxHash
+
+	out, err := o.Submit(job)
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if out.Error != nil {
+		t.Fatalf("Outcome.Error = %v", out.Error)
+	}
+	if len(rv.verifyCalls) != 1 {
+		t.Fatalf("Verify call count: got %d, want 1", len(rv.verifyCalls))
+	}
+	call := rv.verifyCalls[0]
+	if !bytesEqual(call.proof, job.ZKReputationProof) {
+		t.Errorf("proof forwarded incorrectly")
+	}
+	if call.commitmentRoot != root {
+		t.Errorf("commitmentRoot mismatch")
+	}
+	if call.minPasses != 5 {
+		t.Errorf("minPasses mismatch: got %d", call.minPasses)
+	}
+	if call.maxSeverityBps != 750 {
+		t.Errorf("maxSeverityBps mismatch: got %d", call.maxSeverityBps)
+	}
+	if call.contextHash != ctxHash {
+		t.Errorf("contextHash mismatch")
+	}
+}
+
+// TestOrchestrator_ZKReputationMode_RejectsBadProof: a verifier
+// that returns an error must cause the job to be rejected with a
+// clear rep-check error, no lock should fire.
+func TestOrchestrator_ZKReputationMode_RejectsBadProof(t *testing.T) {
+	o, l, _, _, _ := newTestOrchestrator(t)
+	rv := &fakeRepVerifier{verifyErr: errors.New("pairing check failed")}
+	o.ReputationVerifier = rv
+	o.Config.ZKReputationMode = true
+
+	job := makeJob("job-zkrep-bad", 10*types.ETH)
+	var root [32]byte
+	root[0] = 0xAA
+	job.ZKReputationProof = []byte{0x99}
+	job.ZKReputationCommitmentRoot = root
+	job.ZKReputationMinPasses = 1
+	job.ZKReputationMaxSeverityBps = 0
+
+	if _, err := o.Submit(job); err == nil {
+		t.Fatalf("Submit must reject when verifier errors")
+	}
+	if len(rv.verifyCalls) != 1 {
+		t.Errorf("Verify must be called exactly once even on error; got %d", len(rv.verifyCalls))
+	}
+	if len(l.lockCalls) != 0 {
+		t.Errorf("LockForJob must NOT fire when ZK proof is rejected; got %d locks", len(l.lockCalls))
+	}
+}
+
+// TestOrchestrator_ZKReputationMode_OffByDefault: with the flag
+// off, an attached proof is ignored and the v1.0 rep-cap path
+// runs. The Job's proof is preserved on the Outcome but the
+// verifier is never called.
+func TestOrchestrator_ZKReputationMode_OffByDefault(t *testing.T) {
+	o, _, a, _, _ := newTestOrchestrator(t)
+	rv := &fakeRepVerifier{}
+	o.ReputationVerifier = rv
+	// ZKReputationMode left false.
+	a.audited = true
+	a.pass = true
+
+	job := makeJob("job-zkrep-off", 10*types.ETH)
+	job.ZKReputationProof = []byte{0xDE, 0xAD}
+	job.ZKReputationMinPasses = 5
+
+	if _, err := o.Submit(job); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if len(rv.verifyCalls) != 0 {
+		t.Errorf("Verify must NOT fire when ZKReputationMode is off; got %d", len(rv.verifyCalls))
+	}
+}
+
+// TestOrchestrator_ZKReputationMode_OnWithNoProof_FallsBack: when
+// the flag is on but the Job has no proof, the orchestrator falls
+// back to the v1.0 federation rep-cap path silently. This is the
+// "publisher opts in per-job" model.
+func TestOrchestrator_ZKReputationMode_OnWithNoProof_FallsBack(t *testing.T) {
+	o, _, a, _, _ := newTestOrchestrator(t)
+	rv := &fakeRepVerifier{}
+	o.ReputationVerifier = rv
+	o.Config.ZKReputationMode = true
+	a.audited = true
+	a.pass = true
+
+	job := makeJob("job-zkrep-noproof", 10*types.ETH)
+	// job.ZKReputationProof left nil.
+
+	if _, err := o.Submit(job); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if len(rv.verifyCalls) != 0 {
+		t.Errorf("Verify must NOT fire when no proof attached; got %d", len(rv.verifyCalls))
+	}
+}
+
+// TestOrchestrator_ZKReputationMode_NilVerifierRejects: configuring
+// ZKReputationMode on but leaving ReputationVerifier nil is a misconfig.
+// The orchestrator must refuse the proof rather than silently
+// pretend it verified.
+func TestOrchestrator_ZKReputationMode_NilVerifierRejects(t *testing.T) {
+	o, _, _, _, _ := newTestOrchestrator(t)
+	o.Config.ZKReputationMode = true
+	// o.ReputationVerifier left nil.
+
+	job := makeJob("job-zkrep-nil-verifier", 10*types.ETH)
+	var root [32]byte
+	root[0] = 0xCC
+	job.ZKReputationProof = []byte{0xAA}
+	job.ZKReputationCommitmentRoot = root
+	job.ZKReputationMinPasses = 1
+
+	if _, err := o.Submit(job); err == nil {
+		t.Fatalf("Submit must reject when proof present but verifier is nil")
+	}
+}
+
+func bytesEqual(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
