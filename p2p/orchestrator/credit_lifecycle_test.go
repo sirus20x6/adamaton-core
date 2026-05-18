@@ -390,6 +390,90 @@ func TestRegistration_BorderlineThreshold_Passes(t *testing.T) {
 	}
 }
 
+// Phase 8.1.2: under DeferSettlement, the identity-registration's
+// terminal Ledger.ReleaseFromJob is skipped. The audit-pass donation
+// credit and identity mint still happen — those are Federation state
+// changes that depend only on registrationPassed, not on settlement.
+// The on-chain finalize-bot will eventually consume the lock and
+// drive the actual on-chain donation routing.
+func TestRegistration_DeferSettlement_PassMintsIdentityWithoutRelease(t *testing.T) {
+	o, l, a, f, _ := newTestOrchestrator(t)
+	o.Config.DeferSettlement = true
+	a.audited = true
+	a.pass = true
+	a.severity = 0
+
+	donation := 10 * types.USDC
+	job := regJob("reg-defer-pass", "node-defer-1", donation)
+
+	out, err := o.Submit(job)
+	if err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+	if !out.IdentityMinted {
+		t.Errorf("IdentityMinted: want true under DeferSettlement (Federation side-effect is not gated on release), got false")
+	}
+	if !out.SettlementPending {
+		t.Errorf("SettlementPending: want true, got false")
+	}
+	if out.Slashed != 0 {
+		t.Errorf("Slashed: want 0 in deferred mode, got %d", out.Slashed)
+	}
+	if len(l.releases) != 0 {
+		t.Errorf("ReleaseFromJob must NOT be called in deferred registration, got %d", len(l.releases))
+	}
+	if _, stillLocked := l.locks[job.ID]; !stillLocked {
+		t.Errorf("expected lock to remain parked, got map: %+v", l.locks)
+	}
+	if len(f.donationCredits) != 1 {
+		t.Errorf("AddDonationCredit must still fire on pass even under DeferSettlement, got %+v", f.donationCredits)
+	}
+}
+
+// Phase 8.1.2: under DeferSettlement on a failed identity registration,
+// the lock stays parked (no release) and donation credit is NOT applied.
+// The audit-fraud telemetry path still fires, because that's
+// off-chain accounting unrelated to ledger settlement.
+func TestRegistration_DeferSettlement_FailParksLockAndReportsFraud(t *testing.T) {
+	o, l, a, f, _ := newTestOrchestrator(t)
+	o.Config.DeferSettlement = true
+	a.audited = true
+	a.pass = false
+	a.severity = 1.0
+
+	donation := 10 * types.USDC
+	job := regJob("reg-defer-fail", "node-defer-fraud", donation)
+
+	out, err := o.Submit(job)
+	if err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+	if out.IdentityMinted {
+		t.Errorf("IdentityMinted: want false on failed registration, got true")
+	}
+	if !out.SettlementPending {
+		t.Errorf("SettlementPending: want true, got false")
+	}
+	if out.SlashFraction != 1.0 {
+		t.Errorf("SlashFraction: want 1.0 on failed registration, got %v", out.SlashFraction)
+	}
+	if out.Slashed != 0 {
+		t.Errorf("Slashed: want 0 in deferred mode (actual slash decided on-chain), got %d", out.Slashed)
+	}
+	if len(l.releases) != 0 {
+		t.Errorf("ReleaseFromJob must NOT be called, got %d", len(l.releases))
+	}
+	if _, stillLocked := l.locks[job.ID]; !stillLocked {
+		t.Errorf("expected lock to remain parked, got map: %+v", l.locks)
+	}
+	if len(f.donationCredits) != 0 {
+		t.Errorf("AddDonationCredit must NOT be called on failed registration, got %+v", f.donationCredits)
+	}
+	if a.reportFraudCnt != 1 {
+		t.Errorf("ReportDetectedFraud must still fire on fail under DeferSettlement, got %d", a.reportFraudCnt)
+	}
+}
+
 // TestRegistration_ZeroDonation_Rejected: a registration with zero
 // donation is rejected before any side effects.
 func TestRegistration_ZeroDonation_Rejected(t *testing.T) {
