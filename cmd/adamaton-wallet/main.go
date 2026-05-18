@@ -50,6 +50,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "stealth":
 		return runStealth(args[1:], stdout, stderr)
+	case "reputation":
+		return runReputation(args[1:], stdout, stderr)
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, rootUsage)
 		return exitOK
@@ -87,8 +89,9 @@ const rootUsage = `adamaton-wallet — worker-side Adamaton wallet tooling
 usage: adamaton-wallet <command> [flags]
 
 commands:
-  stealth   stealth-address subcommands (ERC-5564, scheme 0x01)
-  help      show this message
+  stealth      stealth-address subcommands (ERC-5564, scheme 0x01)
+  reputation   Phase 8.3 ZK-reputation subcommands (rebuild + publish-root)
+  help         show this message
 
 run 'adamaton-wallet <command> --help' for flag details.
 `
