@@ -139,9 +139,10 @@ func TestSubmit_CreditExceedsPolicy_RejectsJob(t *testing.T) {
 }
 
 // TestSubmit_CreditPartialSlash_PartialRepay: a partial-slash audit
-// produces a proportional repayment (debt × (1-slashFraction)). The 0.5
-// severity maps to slashFraction = 0.75 per the orchestrator's mapping
-// (0.5 + 0.5/2 = 0.75), so repay = debt × 0.25.
+// produces a proportional repayment (debt × (1-slashFraction)). The
+// severityToSlashFraction mapping is a linear identity (matching the
+// on-chain Audit.finalize clamp), so severity=0.5 → slashFraction=0.5
+// and repay = debt × 0.5.
 func TestSubmit_CreditPartialSlash_PartialRepay(t *testing.T) {
 	o, l, a, f, _ := newTestOrchestrator(t)
 	f.repCap = 10
@@ -152,10 +153,10 @@ func TestSubmit_CreditPartialSlash_PartialRepay(t *testing.T) {
 	}
 	a.audited = true
 	a.pass = false
-	a.severity = 0.5 // maps to slashFraction = 0.75
+	a.severity = 0.5 // maps to slashFraction = 0.5
 	l.releaseSlashedFor = func(sf float64) types.Money { return types.Money(float64(100*types.USDC) * sf) }
 
-	// jobValueUSDC = 100; shortfall = 90. debt = 90. repay = 90 * 0.25 = 22.5 → rounds to 22.
+	// jobValueUSDC = 100; shortfall = 90. debt = 90. repay = 90 * 0.5 = 45.
 	job := pubWorkerJob("job-partial", publisher, worker, 100*types.USDC)
 	out, err := o.Submit(job)
 	if err != nil {
@@ -164,16 +165,16 @@ func TestSubmit_CreditPartialSlash_PartialRepay(t *testing.T) {
 	if out.CreditConsumed != 90 {
 		t.Errorf("CreditConsumed: want 90, got %d", out.CreditConsumed)
 	}
-	if out.SlashFraction != 0.75 {
-		t.Fatalf("SlashFraction: want 0.75, got %v", out.SlashFraction)
+	if out.SlashFraction != 0.5 {
+		t.Fatalf("SlashFraction: want 0.5, got %v", out.SlashFraction)
 	}
-	// repay = 90 * (1 - 0.75) = 22.5; int conversion truncates to 22.
-	if out.CreditRepaid != 22 {
-		t.Errorf("CreditRepaid: want 22, got %d", out.CreditRepaid)
+	// repay = 90 * (1 - 0.5) = 45.
+	if out.CreditRepaid != 45 {
+		t.Errorf("CreditRepaid: want 45, got %d", out.CreditRepaid)
 	}
 	debt, _ := f.OutstandingDebt(publisher, worker)
-	if debt != 68 {
-		t.Errorf("residual debt: want 68 (90 - 22), got %d", debt)
+	if debt != 45 {
+		t.Errorf("residual debt: want 45 (90 - 45), got %d", debt)
 	}
 }
 
@@ -189,7 +190,7 @@ func TestSubmit_CreditFullSlash_NoRepay_DefaultedEvent(t *testing.T) {
 	}
 	a.audited = true
 	a.pass = false
-	a.severity = 0.9 // severity ≥ 0.7 → full slash
+	a.severity = 1.0 // saturates to full slash under the linear identity
 	l.releaseSlashedFor = func(sf float64) types.Money { return types.Money(float64(100*types.USDC) * sf) }
 
 	job := pubWorkerJob("job-default", publisher, worker, 100*types.USDC)

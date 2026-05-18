@@ -585,7 +585,8 @@ func TestSubmit_AuditFailFullSlash(t *testing.T) {
 	}
 }
 
-// 3. Audit fails with partial slash (severity=0.5 -> slashFraction=0.75).
+// 3. Audit fails with partial slash (severity=0.5 -> slashFraction=0.5,
+// matching the on-chain linear identity).
 func TestSubmit_AuditFailPartialSlash(t *testing.T) {
 	o, _, a, _, _ := newTestOrchestrator(t)
 	a.audited = true
@@ -597,8 +598,8 @@ func TestSubmit_AuditFailPartialSlash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Submit returned error: %v", err)
 	}
-	if out.SlashFraction != 0.75 {
-		t.Errorf("expected SlashFraction=0.75 (0.5 + 0.5/2), got %v", out.SlashFraction)
+	if out.SlashFraction != 0.5 {
+		t.Errorf("expected SlashFraction=0.5 (linear identity to severity), got %v", out.SlashFraction)
 	}
 }
 

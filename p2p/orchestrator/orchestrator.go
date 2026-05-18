@@ -637,24 +637,27 @@ func (o *Orchestrator) submitIdentityRegistration(job types.Job, outcome Outcome
 }
 
 // severityToSlashFraction maps the audit severity score (0..1) to the
-// fraction of locked stake to slash. Mapping is:
+// fraction of locked stake to slash. The mapping is a strict linear
+// identity, matching the on-chain clamp in Audit.sol's finalize():
 //
-//	severity == 0          -> 0
-//	0 < severity < 0.3     -> severity            (mild — linear)
-//	0.3 <= severity < 0.7  -> 0.5 + severity/2    (escalating)
-//	severity >= 0.7        -> 1.0                 (egregious — full slash)
+//	severity <= 0  -> 0
+//	0 < severity < 1  -> severity
+//	severity >= 1  -> 1.0
 //
-// Negative severities clamp to 0; severities > 1 clamp to 1.
+// In v1.1 the on-chain Audit.finalize is the authoritative settlement
+// path under DeferSettlement: true. This Go function exists only for
+// the legacy inline DeferSettlement: false path; its semantics MUST
+// match the contract so that the two modes produce identical slashes
+// for any given audit outcome. See
+// p2p/eth/testharness/severity_parity_e2e_test.go for the cross-check.
 func severityToSlashFraction(severity float64) float64 {
 	switch {
 	case severity <= 0:
 		return 0
-	case severity < 0.3:
-		return severity
-	case severity < 0.7:
-		return 0.5 + severity/2
-	default:
+	case severity >= 1:
 		return 1.0
+	default:
+		return severity
 	}
 }
 
