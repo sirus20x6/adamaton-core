@@ -10,13 +10,25 @@
 #   5. Federation.setPerClientCredit(perNodeMaxWei, totalExposureWei)
 #   6. Ledger.depositStake() {value: workingStakeWei}
 #
-# Required env: SEPOLIA_RPC, FOUNDER_PRIVATE_KEY
+# Privacy posture (see deploy/v1/sepolia/PRIVACY.md):
+#   - RPC traffic routes through Tor by default (ADAMATON_TOR=1).
+#   - Founder key is read from a Foundry encrypted keystore by default
+#     (FOUNDER_ACCOUNT=<name>). For unattended/CI use, FOUNDER_PRIVATE_KEY=0x...
+#     is accepted as a fallback.
 #
-# See deploy/v1/sepolia/README.md for the full operator runbook.
+# Required env: SEPOLIA_RPC, plus one of (FOUNDER_ACCOUNT, FOUNDER_PRIVATE_KEY).
+#
+# See deploy/v1/sepolia/README.md for the full operator runbook and
+# deploy/v1/sepolia/PRIVACY.md for the privacy contract.
 set -euo pipefail
 
 : "${SEPOLIA_RPC:?set Base Sepolia RPC URL (e.g. https://sepolia.base.org)}"
-: "${FOUNDER_PRIVATE_KEY:?set founder private key (0x-prefixed hex); may equal DEPLOYER_KEY for soft-launch}"
+
+if [[ -z "${FOUNDER_ACCOUNT:-}" && -z "${FOUNDER_PRIVATE_KEY:-}" ]]; then
+    echo "error: set FOUNDER_ACCOUNT=<keystore name> (preferred) or FOUNDER_PRIVATE_KEY=0x... (CI fallback)" >&2
+    echo "        manage keystores via: cast wallet import <name> --interactive" >&2
+    exit 1
+fi
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 CORE_DIR=$(cd "${SCRIPT_DIR}/../../.." && pwd)
@@ -31,7 +43,7 @@ if ! command -v go >/dev/null 2>&1; then
     exit 1
 fi
 
-# Pre-check: cast on PATH (needed to derive FOUNDER_ADDRESS from the key).
+# Pre-check: cast on PATH (needed to derive FOUNDER_ADDRESS).
 if ! command -v cast >/dev/null 2>&1; then
     echo "error: cast not found on PATH" >&2
     echo "install Foundry: curl -L https://foundry.paradigm.xyz | bash && foundryup" >&2
@@ -74,13 +86,43 @@ for name_addr in "Registry=${REGISTRY_ADDRESS}" "Ledger=${LEDGER_ADDRESS}" "Fede
     fi
 done
 
-# Derive FOUNDER_ADDRESS from the private key. BootstrapGenesis.s.sol reads
-# it from env via vm.envAddress; cast handles the secp256k1 -> address
-# derivation without us hardcoding a Go helper.
-FOUNDER_ADDRESS=$(cast wallet address --private-key "${FOUNDER_PRIVATE_KEY}")
+# Tor-by-default wrapper. See PRIVACY.md.
+ADAMATON_TOR="${ADAMATON_TOR:-1}"
+if [[ "${ADAMATON_TOR}" == "1" ]]; then
+    if ! command -v torsocks >/dev/null 2>&1; then
+        echo "error: ADAMATON_TOR=1 but torsocks not found on PATH" >&2
+        echo "install via: apt install tor torsocks (or set ADAMATON_TOR=0 to bypass)" >&2
+        exit 1
+    fi
+    TOR_WRAP=(torsocks --)
+    echo ">> ADAMATON_TOR=1: bootstrap CLI + RPC traffic will route through Tor"
+else
+    TOR_WRAP=()
+    echo ">> ADAMATON_TOR=0: bootstrap CLI + RPC traffic will go direct (see PRIVACY.md)"
+fi
+
+# Derive FOUNDER_ADDRESS from whichever key source the operator provided.
+# Keystore wins if both are set.
+if [[ -n "${FOUNDER_ACCOUNT:-}" ]]; then
+    FOUNDER_ADDRESS=$(cast wallet address --account "${FOUNDER_ACCOUNT}")
+    if [[ -n "${FOUNDER_PRIVATE_KEY:-}" ]]; then
+        echo "note: both FOUNDER_ACCOUNT and FOUNDER_PRIVATE_KEY set; keystore wins" >&2
+    fi
+else
+    FOUNDER_ADDRESS=$(cast wallet address --private-key "${FOUNDER_PRIVATE_KEY}")
+fi
 if [[ -z "${FOUNDER_ADDRESS}" ]]; then
-    echo "error: failed to derive founder address from FOUNDER_PRIVATE_KEY" >&2
+    echo "error: failed to derive founder address from configured key source" >&2
     exit 1
+fi
+
+# The bootstrap CLI currently reads the founder key from an env var.
+# When the operator provided a keystore, decrypt it once into a transient
+# env var that lives only for the duration of this script (and never lands
+# on disk, in shell history, or in the process env of anything but the
+# go subcommand below).
+if [[ -n "${FOUNDER_ACCOUNT:-}" ]]; then
+    FOUNDER_PRIVATE_KEY=$(cast wallet private-key --account "${FOUNDER_ACCOUNT}")
 fi
 
 cd "${CORE_DIR}"
@@ -100,7 +142,7 @@ GOWORK=off \
     FOUNDER_ADDRESS="${FOUNDER_ADDRESS}" \
     FOUNDER_PRIVATE_KEY="${FOUNDER_PRIVATE_KEY}" \
     P2P_BOOTSTRAP_FOUNDER="${FOUNDER_ADDRESS}" \
-    go run ./cmd/p2p-bootstrap genesis \
+    "${TOR_WRAP[@]}" go run ./cmd/p2p-bootstrap genesis \
         --config "${BOOTSTRAP_YAML}" \
         --rpc "${SEPOLIA_RPC}"
 

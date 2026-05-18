@@ -65,7 +65,14 @@ network_params:
   verifier_quorum: 2
 
 safe:
-  # Gnosis Safe address (deployed separately). Wired into proxies as
-  # the upgrade authority. Leave blank in source control; operators
-  # fill it in to match the deploy.sh SAFE_ADDRESS env var.
+  # Admin EOA address — historical "safe" name. This is the address that
+  # holds DEFAULT_ADMIN_ROLE + UPGRADER_ROLE on all UUPS proxies. It can
+  # be any address you control: your own EOA, a self-deployed Safe
+  # contract, or any multisig. **No safe.global involvement is
+  # required.** Leave blank in source control; operators fill it in to
+  # match the deploy.sh SAFE_ADDRESS env var.
+  #
+  # The Go validator only checks the address format; the field is not
+  # consumed by genesis logic in v1.0. See deploy/v1/sepolia/PRIVACY.md
+  # for the recommended key-management practices.
   address: ""
