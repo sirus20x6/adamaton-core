@@ -149,6 +149,22 @@ contract AuditTest is Test {
         return abi.encodePacked(r, s, v);
     }
 
+    /// @dev Mirrors Audit.postOutcome's leafHash computation off-chain
+    ///      so tests can assert the emitted/stored value. Keep in
+    ///      sync with the contract — ADR-003 pins this shape.
+    function _expectedLeafHash(
+        bytes32 jobId,
+        bool pass,
+        int16 sev,
+        bytes[] memory sigs
+    ) internal pure returns (bytes32) {
+        bytes memory packed;
+        for (uint256 i = 0; i < sigs.length; ++i) {
+            packed = abi.encodePacked(packed, sigs[i]);
+        }
+        return keccak256(abi.encode(jobId, pass, sev, keccak256(packed)));
+    }
+
     function _postValid(
         bytes32 jobId,
         address worker_,
@@ -229,8 +245,12 @@ contract AuditTest is Test {
         sigs[0] = _sign(v1Pk, d);
         sigs[1] = _sign(v2Pk, d);
 
+        // Compute expected leafHash off-chain to match the contract:
+        // keccak256(abi.encode(jobId, pass, severityBps, keccak(sigs concat)))
+        bytes32 expectedLeaf = _expectedLeafHash(JOB_ID, true, int16(0), sigs);
+
         vm.expectEmit(true, true, false, true, address(audit));
-        emit Audit.OutcomePosted(JOB_ID, worker, true, 9_500);
+        emit Audit.OutcomePosted(JOB_ID, worker, true, 9_500, expectedLeaf);
         audit.postOutcome(JOB_ID, worker, 9_500, true, int16(0), verifiers, sigs);
 
         (
@@ -240,7 +260,8 @@ contract AuditTest is Test {
             bool pass,
             int16 sev,
             uint64 postedAt,
-            uint64 finalizesAt
+            uint64 finalizesAt,
+            bytes32 leafHash_
         ) = audit.outcomes(JOB_ID);
         assertEq(jobId_, JOB_ID);
         assertEq(worker_, worker);
@@ -249,6 +270,7 @@ contract AuditTest is Test {
         assertEq(sev, int16(0));
         assertEq(postedAt, uint64(block.timestamp));
         assertEq(finalizesAt, uint64(block.timestamp + 24 hours));
+        assertEq(leafHash_, expectedLeaf, "leafHash mismatch");
     }
 
     function test_postOutcome_acceptsAboveQuorum() public {
@@ -263,7 +285,7 @@ contract AuditTest is Test {
         sigs[1] = _sign(v2Pk, d);
         sigs[2] = _sign(v3Pk, d);
         audit.postOutcome(JOB_ID, worker, 9_500, true, int16(0), verifiers, sigs);
-        (, , , , , uint64 postedAt, ) = audit.outcomes(JOB_ID);
+        (, , , , , uint64 postedAt, , ) = audit.outcomes(JOB_ID);
         assertGt(postedAt, 0);
     }
 

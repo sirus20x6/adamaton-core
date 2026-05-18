@@ -60,6 +60,15 @@ contract Audit is Initializable, UUPSUpgradeable, AccessControlUpgradeable, IAud
         int16 severityBps;
         uint64 postedAt;
         uint64 finalizesAt;
+        /// @notice Phase 8.3 — deterministic leaf hash committing to the
+        ///         (jobId, pass, severityBps, signature-set) tuple.
+        ///         Workers include this leaf in their off-chain Merkle
+        ///         tree of reputation outcomes; the ZK circuit
+        ///         (ADR-003) opens against it. APPEND-ONLY field —
+        ///         pre-upgrade outcomes have leafHash=0 (uncomputed)
+        ///         and are not usable as ZK leaves; only outcomes
+        ///         posted AFTER this upgrade carry a valid leafHash.
+        bytes32 leafHash;
     }
 
     mapping(bytes32 => Outcome) public outcomes;
@@ -79,7 +88,11 @@ contract Audit is Initializable, UUPSUpgradeable, AccessControlUpgradeable, IAud
     uint256[43] private _gap;
 
     event OutcomePosted(
-        bytes32 indexed jobId, address indexed worker, bool pass, uint16 similarityBps
+        bytes32 indexed jobId,
+        address indexed worker,
+        bool pass,
+        uint16 similarityBps,
+        bytes32 leafHash
     );
     event OutcomeChallenged(bytes32 indexed jobId, address indexed challenger);
     event OutcomeFinalized(bytes32 indexed jobId);
@@ -174,18 +187,59 @@ contract Audit is Initializable, UUPSUpgradeable, AccessControlUpgradeable, IAud
             seen[i] = expected;
         }
 
-        uint64 nowTs = uint64(block.timestamp);
-        outcomes[jobId] = Outcome({
-            jobId: jobId,
-            worker: worker,
-            similarityBps: similarityBps,
-            pass: pass,
-            severityBps: severityBps,
-            postedAt: nowTs,
-            finalizesAt: nowTs + DISPUTE_WINDOW
-        });
+        // Phase 8.3 leaf hash + write + emit are pushed into a helper
+        // so postOutcome stays under solc's stack-depth limit without
+        // turning on via_ir at the project level. The helper handles
+        // both the storage write and the event emission since they
+        // share all of the same locals.
+        _writeOutcomeAndEmit(jobId, worker, similarityBps, pass, severityBps, sigs);
+    }
 
-        emit OutcomePosted(jobId, worker, pass, similarityBps);
+    /// @dev Write a freshly-validated outcome into storage and emit
+    ///      OutcomePosted with the Phase 8.3 leaf hash. Split out of
+    ///      postOutcome purely to keep that function's local-stack
+    ///      under solc's depth ceiling — the 8-field struct + the
+    ///      signature-verification locals would otherwise overflow.
+    function _writeOutcomeAndEmit(
+        bytes32 jobId,
+        address worker,
+        uint16 similarityBps,
+        bool pass,
+        int16 severityBps,
+        bytes[] calldata sigs
+    ) internal {
+        bytes32 leafHash = _computeLeafHash(jobId, pass, severityBps, sigs);
+        Outcome storage o = outcomes[jobId];
+        o.jobId = jobId;
+        o.worker = worker;
+        o.similarityBps = similarityBps;
+        o.pass = pass;
+        o.severityBps = severityBps;
+        uint64 nowTs = uint64(block.timestamp);
+        o.postedAt = nowTs;
+        o.finalizesAt = nowTs + DISPUTE_WINDOW;
+        o.leafHash = leafHash;
+        emit OutcomePosted(jobId, worker, pass, similarityBps, leafHash);
+    }
+
+    /// @dev Deterministic leaf hash for Phase 8.3 ZK reputation. The
+    ///      shape is frozen by ADR-003: keccak256(abi.encode(jobId,
+    ///      pass, severityBps, keccak256(abi.encodePacked(sigs)))).
+    ///      Workers compute the same value off-chain when building
+    ///      their Merkle tree of outcome leaves. The signature-bag is
+    ///      folded so the leaf size stays constant regardless of
+    ///      quorum.
+    function _computeLeafHash(
+        bytes32 jobId,
+        bool pass,
+        int16 severityBps,
+        bytes[] calldata sigs
+    ) internal pure returns (bytes32) {
+        bytes memory packed;
+        for (uint256 i = 0; i < sigs.length; ++i) {
+            packed = abi.encodePacked(packed, sigs[i]);
+        }
+        return keccak256(abi.encode(jobId, pass, severityBps, keccak256(packed)));
     }
 
     // ──────────────────────────────────────────────────────────────────
