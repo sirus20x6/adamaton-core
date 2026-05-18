@@ -798,13 +798,18 @@ func TestOrchestrator_DeferSettlement_PassPath(t *testing.T) {
 	if _, stillLocked := l.locks[job.ID]; !stillLocked {
 		t.Errorf("expected lock for job %s to persist in DeferSettlement mode; got cleared", job.ID)
 	}
-	// Lifecycle observability we DO still want: audit_pass telemetry,
-	// OnAuditOutcome rep update.
+	// Lifecycle observability we DO still want: audit_pass telemetry.
 	if !containsKind(f.emittedKinds, "audit_pass") {
 		t.Errorf("expected audit_pass telemetry even in deferred mode; emitted=%v", f.emittedKinds)
 	}
-	if f.onAuditCalled != 1 {
-		t.Errorf("expected OnAuditOutcome called once, got %d", f.onAuditCalled)
+	// OnAuditOutcome must NOT fire in DeferSettlement mode: against
+	// the eth-backed Federation it reverts (AUDIT_ROLE held only by
+	// Audit), and on-chain Audit.finalize cascades the rep update
+	// during the 24h finalize tick. Inline call here would either
+	// burn gas on a guaranteed revert or double-apply against an
+	// in-memory federation.
+	if f.onAuditCalled != 0 {
+		t.Errorf("OnAuditOutcome must NOT fire in DeferSettlement mode (rep updates on-chain via Audit.finalize); got %d calls", f.onAuditCalled)
 	}
 	// Terminal job_settled / job_slashed events MUST NOT fire — the
 	// orchestrator doesn't know the eventual payout.
