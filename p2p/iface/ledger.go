@@ -52,4 +52,18 @@ type LedgerEngine interface {
 	// surface, not look like an empty reserve.
 	InsuranceReserve() (types.Gwei, error)
 	PayoutFromReserve(to types.NodeID, amount types.Gwei, reason string) error
+
+	// CommitStealth (Phase 8.2 PR 5) — between LockForJob and the dispute
+	// window closing, the orchestrator may commit a one-time stealth
+	// recipient for the job. When the eventual SettleJob fires, the
+	// on-chain ledger transparently routes payment to `stealthAddress`
+	// and emits a StealthAnnouncer.Announce event so the worker's wallet
+	// can detect + recover. ephemeralPubKey is the publisher's 33-byte
+	// compressed secp256k1 ephemeral pubkey; metadata's first byte is
+	// the view tag for ERC-5564 scheme 0x01.
+	//
+	// In-memory ledger implementations may treat this as a no-op or use
+	// it to flag-track committed jobs for test assertions; only the
+	// eth-backed engine performs the on-chain commit.
+	CommitStealth(jobID types.JobID, stealthAddress []byte, schemeID uint8, ephemeralPubKey, metadata []byte) error
 }

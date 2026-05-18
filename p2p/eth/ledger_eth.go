@@ -478,5 +478,47 @@ func (e *LedgerEngine) PayoutFromReserve(to types.NodeID, amount types.Gwei, rea
 	return nil
 }
 
+// --- iface.LedgerEngine: Phase 8.2 stealth commit -----------------------
+
+// CommitStealth pre-registers a stealth recipient for `jobID`. The
+// orchestrator calls this between LockForJob and the dispute window
+// closing; the eventual SettleJob will transparently route payment
+// through the stealth path. stealthAddress is the 20-byte EOA;
+// ephemeralPubKey is 33-byte compressed secp256k1; metadata's first
+// byte is the view tag for scheme 0x01.
+func (e *LedgerEngine) CommitStealth(jobID types.JobID, stealthAddress []byte, schemeID uint8, ephemeralPubKey, metadata []byte) error {
+	led, err := e.ledger()
+	if err != nil {
+		return err
+	}
+	opts, err := e.writeOpts()
+	if err != nil {
+		return err
+	}
+	if len(stealthAddress) != 20 {
+		return fmt.Errorf("eth: CommitStealth: stealthAddress must be 20 bytes, got %d", len(stealthAddress))
+	}
+	var addr common.Address
+	copy(addr[:], stealthAddress)
+	tx, err := led.CommitStealth(
+		opts,
+		jobIDToBytes32(jobID),
+		addr,
+		new(big.Int).SetUint64(uint64(schemeID)),
+		ephemeralPubKey,
+		metadata,
+	)
+	if err != nil {
+		if e.signer != nil {
+			e.signer.invalidateNonce()
+		}
+		return fmt.Errorf("%w: commitStealth: %v", ErrRPC, err)
+	}
+	if _, err := e.signer.WaitMined(e.ctx, e.client.RPC(), tx); err != nil {
+		return err
+	}
+	return nil
+}
+
 // Static assertion: LedgerEngine satisfies iface.LedgerEngine.
 var _ iface.LedgerEngine = (*LedgerEngine)(nil)
