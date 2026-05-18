@@ -85,6 +85,17 @@ contract Ledger is
     );
     event ReservePayout(address indexed to, uint256 weiAmount, bytes32 reasonHash);
     event NetworkTaxUpdated(uint16 oldBps, uint16 newBps);
+    /// @notice Emitted when DEFAULT_ADMIN_ROLE force-releases a stranded lock
+    ///         via `adminReleaseFromJob`. Both parties receive their full
+    ///         original deposits; no slash, no settle, no tax. v1.2.
+    event LockAdminReleased(
+        bytes32 indexed jobId,
+        address indexed worker,
+        address indexed publisher,
+        uint256 stakeWei,
+        uint256 grossWei,
+        bytes32 reasonHash
+    );
 
     // ──────────────────────────────────────────────────────────────────
     // Errors
@@ -263,6 +274,56 @@ contract Ledger is
         delete locks[jobId];
 
         emit JobSlashed(jobId, slashedStake, slashFractionBps);
+    }
+
+    /// @notice v1.2: Admin force-release of a stranded lock. Refunds both
+    ///         the worker's stake and the publisher's gross to their
+    ///         available balances without slashing or settling. Intended
+    ///         for locks the orchestrator created and then abandoned
+    ///         before any audit outcome was posted on chain — provider or
+    ///         audit-machinery failures (cf. `releaseLockOnError` in
+    ///         p2p/orchestrator under DeferSettlement). Those locks have
+    ///         no finalize path that would otherwise unwind them; this
+    ///         is the operator's escape hatch.
+    ///
+    ///         `reasonHash` is recorded in the event for audit trails.
+    ///         Operators conventionally pass keccak256("provider_error"),
+    ///         keccak256("audit_error"), keccak256("manual_recovery"),
+    ///         etc.; the contract does NOT interpret it.
+    ///
+    ///         Caller: DEFAULT_ADMIN_ROLE (the operator's admin EOA /
+    ///         Safe). Does NOT consume the AUDIT_ROLE settle/release path;
+    ///         pairs cleanly with `releaseFromJob` and `settleJob` because
+    ///         all three delete the lock record atomically.
+    function adminReleaseFromJob(bytes32 jobId, bytes32 reasonHash)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+    {
+        LockRec memory rec = locks[jobId];
+        if (rec.worker == address(0)) revert UnknownJob(jobId);
+
+        // Worker side: release locked accounting + refund the stake.
+        if (rec.stakeWei > 0) {
+            unchecked {
+                lockedWei[rec.worker] -= rec.stakeWei;
+            }
+            availableWei[rec.worker] += rec.stakeWei;
+        }
+        // Publisher side: refund the gross.
+        if (rec.grossWei > 0) {
+            availableWei[rec.publisher] += rec.grossWei;
+        }
+
+        delete locks[jobId];
+
+        emit LockAdminReleased(
+            jobId,
+            rec.worker,
+            rec.publisher,
+            rec.stakeWei,
+            rec.grossWei,
+            reasonHash
+        );
     }
 
     /// @notice Clean settlement. Pays the worker `paidWei = grossWei -
