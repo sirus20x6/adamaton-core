@@ -42,6 +42,14 @@ type Outcome struct {
 	PostedBlock uint64    `json:"posted_block"`
 	PostedTx    string    `json:"posted_tx,omitempty"`
 
+	// LeafHash is the Phase 8.3 deterministic leaf commitment a worker
+	// includes in their off-chain Merkle tree of audit-outcome leaves.
+	// Empty hex on outcomes posted BEFORE the Phase 8.3 Audit upgrade
+	// (those have no leafHash in their event payload); 32-byte hex
+	// for newer outcomes. Workers rebuilding their tree from this
+	// endpoint should skip entries with empty leaf_hash.
+	LeafHash string `json:"leaf_hash,omitempty"`
+
 	// Challenged is set true the first time an OutcomeChallenged event
 	// is observed for this jobId. v1.0 challenges are flag-only — the
 	// proof argument is dropped in the contract — so all we record is
@@ -289,6 +297,12 @@ func (m *Monitor) handleOutcomePosted(ev *abigen.AuditOutcomePosted) {
 	o.PostedAt = now
 	o.PostedBlock = ev.Raw.BlockNumber
 	o.PostedTx = ev.Raw.TxHash.Hex()
+	// Pre-Phase-8.3 outcomes emit zero bytes for LeafHash; preserve
+	// "empty" by leaving o.LeafHash unset rather than hex-encoding
+	// 32 zero bytes (which would look like a real leaf to consumers).
+	if ev.LeafHash != ([32]byte{}) {
+		o.LeafHash = "0x" + hex.EncodeToString(ev.LeafHash[:])
+	}
 	pending := 0
 	for _, x := range m.outcomes {
 		if !x.FinalizedChallenged {

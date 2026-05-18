@@ -311,6 +311,11 @@
         "name": "finalizesAt",
         "type": "uint64",
         "internalType": "uint64"
+      },
+      {
+        "name": "leafHash",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "stateMutability": "view"
@@ -619,6 +624,12 @@
         "type": "uint16",
         "indexed": false,
         "internalType": "uint16"
+      },
+      {
+        "name": "leafHash",
+        "type": "bytes32",
+        "indexed": false,
+        "internalType": "bytes32"
       }
     ],
     "anonymous": false
