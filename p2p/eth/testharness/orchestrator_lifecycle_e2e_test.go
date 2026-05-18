@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/sirus20x6/adamaton-core/p2p/audit"
@@ -17,7 +16,6 @@ import (
 	"github.com/sirus20x6/adamaton-core/p2p/eth/testharness"
 	"github.com/sirus20x6/adamaton-core/p2p/federation"
 	"github.com/sirus20x6/adamaton-core/p2p/iface"
-	"github.com/sirus20x6/adamaton-core/p2p/ledger"
 	"github.com/sirus20x6/adamaton-core/p2p/orchestrator"
 	"github.com/sirus20x6/adamaton-core/p2p/types"
 )
@@ -47,19 +45,26 @@ func (s *stubProvider) Run(job types.Job) (types.JobReceipt, error) {
 var _ iface.ComputeProvider = (*stubProvider)(nil)
 
 // TestE2E_OrchestratorJobLifecycle_HappyPath drives the full p2p/orchestrator
-// state machine against the REAL in-memory ledger + federation + audit
-// engines, with the audit's on-chain poster wired through eth.NewAuditPoster
-// to a live Anvil-deployed Audit contract. The assertion surface spans
-// two boundaries:
+// state machine against the REAL eth-backed Ledger + Audit engines (plus
+// in-memory federation) with DeferSettlement=true. The orchestrator stops
+// after the audit is posted on-chain; inline settlement is skipped so the
+// v1.1 finalize-bot path can drive the eventual on-chain settle/release.
+//
+// The assertion surface spans three boundaries:
 //
 //   - In-memory: Outcome.Error == nil, Outcome.Slashed == 0,
-//     Outcome.PaidToWorker > 0 (clean settle).
-//   - On-chain: Audit.outcomes[jobID32].Pass == true (the audit engine
-//     posted the same pass outcome to the contract during ForceAudit).
+//     Outcome.PaidToWorker == 0 (deferred), Outcome.SettlementPending == true.
+//   - On-chain Audit: Audit.outcomes[jobID32].Pass == true (the audit
+//     engine's OnchainPoster fired during ForceAudit).
+//   - On-chain Ledger: Ledger.locks[jobID32] still records the worker +
+//     publisher + stake + gross legs (lock NOT yet consumed because
+//     settlement was deferred).
 //
-// This is the Phase 5b cross-cutting proof that the full lifecycle — every
-// engine, every interface, every on-chain hop — composes end-to-end on a
-// happy path.
+// This is the cross-cutting proof that the v1.1 partial-lifecycle —
+// orchestrator submits, audit posts, lock stays escrowed — composes end-to-end
+// on a happy path. The complementary
+// TestE2E_Orchestrator_FullLifecycleWithFinalizeBot test continues the loop
+// past the dispute window with the finalize-bot.
 func TestE2E_OrchestratorJobLifecycle_HappyPath(t *testing.T) {
 	// ---- Step 1: Anvil + deploy + genesis bootstrap (crib audit_post_e2e). ----
 	a := testharness.StartAnvil(t, testharness.DefaultOpts())
@@ -115,6 +120,26 @@ func TestE2E_OrchestratorJobLifecycle_HappyPath(t *testing.T) {
 		t.Fatalf("wait grantRole: %v", err)
 	}
 
+	// Top up the founder's working stake so lockForJob has room for both
+	// legs (stake + gross). BootstrapGenesis seeds 1 ETH; deposit another
+	// 2 ETH for headroom against the lock amounts below.
+	ledger, err := client.Ledger()
+	if err != nil {
+		t.Fatalf("bind Ledger: %v", err)
+	}
+	depOpts, err := signer.TransactOpts(ctx, client.RPC())
+	if err != nil {
+		t.Fatalf("deposit transact opts: %v", err)
+	}
+	depOpts.Value = new(big.Int).Mul(big.NewInt(2), new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)) // 2 ETH
+	depTx, err := ledger.DepositStake(depOpts)
+	if err != nil {
+		t.Fatalf("depositStake: %v", err)
+	}
+	if _, err := signer.WaitMined(ctx, client.RPC(), depTx); err != nil {
+		t.Fatalf("wait depositStake: %v", err)
+	}
+
 	// ---- Step 2: Audit engine wired with eth signer + poster. ----
 	chainID := big.NewInt(a.ChainID)
 	auditAddrBytes := [20]byte(a.Contracts.Audit)
@@ -141,24 +166,27 @@ func TestE2E_OrchestratorJobLifecycle_HappyPath(t *testing.T) {
 	}
 	auditEngine.SetReferenceComputer(&audit.MockRefComputer{EmbeddingValue: vec})
 
-	// ---- Step 3: Ledger + federation, seed worker stake + publisher funds. ----
-	led := ledger.New()
+	// ---- Step 3: Eth-backed Ledger + in-memory Federation. ----
+	//
+	// The Ledger is on-chain — every LockForJob, ReleaseFromJob, SettleJob
+	// call lands on Anvil. The Federation stays in-memory because Phase 8.1
+	// only swaps the ledger backend; federation's score/reputation curves
+	// live in Go for now.
+	//
+	// Founder doubles as worker AND publisher: the on-chain Ledger requires
+	// real ETH deposits in the worker's `available` balance to lock stake,
+	// and in the publisher's balance to lock gross. Using one identity for
+	// both lets us rely on BootstrapGenesis's 1-ETH working-stake deposit
+	// plus the 2-ETH top-up above — no per-worker plumbing required.
+	//
+	// (The earlier in-memory test used Workers[0] and Publishers[0] because
+	// ledger.DepositStakeAs is a map write. The on-chain ledger has no such
+	// freebie — every dollar must be a real deposit.)
+	ledEth := eth.NewLedger(client, signer)
 	fed := federation.New()
 
-	workerAddr := common.HexToAddress(a.Accounts.Workers[0].Address)
-	workerNodeID := types.NodeID(strings.ToLower(workerAddr.Hex()))
-	publisherAddr := common.HexToAddress(a.Accounts.Publishers[0].Address)
-	publisherNodeID := types.NodeID(strings.ToLower(publisherAddr.Hex()))
-
-	// Worker: 1000 USDC stake covers the 10x stake multiplier on a 1 USDC job
-	// with plenty of headroom.
-	if err := led.DepositStakeAs(workerNodeID, 1000*types.USDC); err != nil {
-		t.Fatalf("DepositStakeAs(worker): %v", err)
-	}
-	// Publisher: fund the gross leg (job.Value) plus headroom.
-	if err := led.DepositStakeAs(publisherNodeID, 100*types.USDC); err != nil {
-		t.Fatalf("DepositStakeAs(publisher): %v", err)
-	}
+	workerNodeID := verifierNodeID    // founder == worker
+	publisherNodeID := verifierNodeID // founder == publisher (self-funded)
 
 	// Bootstrap the worker's reputation past job.Value-in-USDC (= 1). Mirrors
 	// the real_integration_test.go warm-up: federation's chicken-and-egg means
@@ -185,7 +213,7 @@ func TestE2E_OrchestratorJobLifecycle_HappyPath(t *testing.T) {
 		t.Fatalf("worker rep cap = %d after warmup, want >= 1", cap)
 	}
 
-	// ---- Step 4: Orchestrator with real engines + stub provider. ----
+	// ---- Step 4: Orchestrator with eth-backed Ledger + DeferSettlement. ----
 	prov := &stubProvider{vec: vec}
 	cfg := orchestrator.OrchestratorConfig{
 		StakeMultiplier: map[types.JobCategory]float64{
@@ -195,9 +223,11 @@ func TestE2E_OrchestratorJobLifecycle_HappyPath(t *testing.T) {
 		// Force every job through ForceAudit (otherwise SubmitJobForAudit
 		// rolls probabilistically and the on-chain post might not happen).
 		HighValueAuditThreshold: 0,
+		// v1.1: defer settlement to the on-chain finalize-bot.
+		DeferSettlement: true,
 	}
 	orch := &orchestrator.Orchestrator{
-		Ledger:     led,
+		Ledger:     ledEth,
 		Audit:      auditEngine,
 		Federation: fed,
 		Provider:   prov,
@@ -223,15 +253,18 @@ func TestE2E_OrchestratorJobLifecycle_HappyPath(t *testing.T) {
 		t.Fatalf("orch.Submit: %v (outcome=%+v)", err, outcome)
 	}
 
-	// ---- Step 6: In-memory assertions. ----
+	// ---- Step 6: In-memory assertions (deferred-settlement flavour). ----
 	if outcome.Error != nil {
 		t.Fatalf("outcome.Error = %v, want nil", outcome.Error)
 	}
 	if outcome.Slashed != 0 {
 		t.Errorf("outcome.Slashed = %d, want 0 (happy path)", outcome.Slashed)
 	}
-	if outcome.PaidToWorker <= 0 {
-		t.Errorf("outcome.PaidToWorker = %d, want > 0", outcome.PaidToWorker)
+	if outcome.PaidToWorker != 0 {
+		t.Errorf("outcome.PaidToWorker = %d, want 0 (DeferSettlement=true)", outcome.PaidToWorker)
+	}
+	if !outcome.SettlementPending {
+		t.Errorf("outcome.SettlementPending = false, want true (DeferSettlement=true)")
 	}
 	if outcome.SlashFraction != 0 {
 		t.Errorf("outcome.SlashFraction = %v, want 0", outcome.SlashFraction)
@@ -243,8 +276,9 @@ func TestE2E_OrchestratorJobLifecycle_HappyPath(t *testing.T) {
 		t.Errorf("outcome.Audit.Pass = false, want true (similarity should be 1.0)")
 	}
 
-	// ---- Step 7: On-chain assertion. The audit engine's OnchainPoster ran
-	// during ForceAudit; the Audit contract storage must now reflect the pass.
+	// ---- Step 7: On-chain Audit assertion. The audit engine's OnchainPoster
+	// ran during ForceAudit; the Audit contract storage must now reflect
+	// the pass.
 	jobID32 := jobIDToBytes32(jobID)
 	stored, err := auditContract.Outcomes(&bind.CallOpts{Context: ctx}, jobID32)
 	if err != nil {
@@ -256,13 +290,43 @@ func TestE2E_OrchestratorJobLifecycle_HappyPath(t *testing.T) {
 	if !stored.Pass {
 		t.Errorf("on-chain Pass = false, want true")
 	}
-	if stored.Worker != workerAddr {
-		t.Errorf("on-chain worker = %s, want %s", stored.Worker.Hex(), workerAddr.Hex())
+	if stored.Worker != verifierAddr {
+		t.Errorf("on-chain worker = %s, want %s", stored.Worker.Hex(), verifierAddr.Hex())
 	}
 	if stored.SimilarityBps < 9990 {
 		t.Errorf("on-chain similarityBps = %d, want >= 9990 (clean pass)", stored.SimilarityBps)
 	}
 	if stored.SeverityBps != 0 {
 		t.Errorf("on-chain severityBps = %d, want 0 (clean pass)", stored.SeverityBps)
+	}
+
+	// ---- Step 8: On-chain Ledger assertion. Lock record must still be
+	// present (DeferSettlement=true means the orchestrator did NOT consume
+	// it via SettleJob/ReleaseFromJob; the finalize-bot will).
+	lock, err := ledger.Locks(&bind.CallOpts{Context: ctx}, jobID32)
+	if err != nil {
+		t.Fatalf("Ledger.Locks: %v", err)
+	}
+	if lock.Worker != verifierAddr {
+		t.Errorf("on-chain lock.Worker = %s, want %s", lock.Worker.Hex(), verifierAddr.Hex())
+	}
+	if lock.Publisher != verifierAddr {
+		t.Errorf("on-chain lock.Publisher = %s, want %s", lock.Publisher.Hex(), verifierAddr.Hex())
+	}
+	if lock.StakeWei.Sign() <= 0 {
+		t.Errorf("on-chain lock.StakeWei = %s, want > 0", lock.StakeWei.String())
+	}
+	if lock.GrossWei.Sign() <= 0 {
+		t.Errorf("on-chain lock.GrossWei = %s, want > 0", lock.GrossWei.String())
+	}
+
+	// Audit.Finalized must still be false — the dispute window is open
+	// and the finalize-bot hasn't run.
+	finalizedNow, err := auditContract.Finalized(&bind.CallOpts{Context: ctx}, jobID32)
+	if err != nil {
+		t.Fatalf("Audit.Finalized: %v", err)
+	}
+	if finalizedNow {
+		t.Errorf("Audit.Finalized = true, want false (window still open and finalize-bot has not run)")
 	}
 }

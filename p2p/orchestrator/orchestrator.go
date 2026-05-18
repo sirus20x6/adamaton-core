@@ -55,6 +55,29 @@ type OrchestratorConfig struct {
 	// rather than probabilistic SubmitJobForAudit. Per the design,
 	// high-value jobs should be ~100% audited.
 	HighValueAuditThreshold types.Money
+
+	// DeferSettlement, when true, makes Submit() stop after the audit
+	// outcome is posted (step 7) without calling Ledger.SettleJob /
+	// Ledger.ReleaseFromJob (step 8). Settlement is left to an external
+	// process — in v1.1 this is the finalize-bot (cmd/finalize-bot), which
+	// calls Audit.finalize(jobID) after the dispute window closes; the
+	// contract's finalize() in turn calls Ledger.settleJob or
+	// Ledger.releaseFromJob.
+	//
+	// When DeferSettlement is true:
+	//   - outcome.PaidToWorker stays 0 (the actual payout is unknown until
+	//     finalize lands; observe via the ledger-monitor or audit-monitor).
+	//   - outcome.Slashed stays 0 on the slash path (same reason).
+	//   - outcome.SettlementPending is true.
+	//   - Credit repay (step 8.5) still runs based on the slashFraction
+	//     inferred from the audit outcome — credit is an off-chain ledger
+	//     concept and lives in the Federation engine.
+	//   - The Lock release on provider/audit error paths (steps 5/7 error
+	//     handlers) still runs, because those happen BEFORE any outcome is
+	//     posted and there is no finalize path to clean them up.
+	//
+	// Default false (v1.0 inline-settlement behavior).
+	DeferSettlement bool
 }
 
 // defaultStakeMultiplier is used when a job category isn't present in
@@ -114,6 +137,13 @@ type Outcome struct {
 	// mint happens via the AuditEngine's OnchainPoster (Part B) outside
 	// this lifecycle; in-memory tests can assert against this flag.
 	IdentityMinted bool
+
+	// SettlementPending is true when DeferSettlement was set and the
+	// orchestrator returned without calling SettleJob/ReleaseFromJob.
+	// In this case PaidToWorker and Slashed are zero regardless of the
+	// audit decision; the actual settlement is driven by an external
+	// process (in v1.1, the finalize-bot calling Audit.finalize).
+	SettlementPending bool `json:"settlement_pending,omitempty"`
 
 	Error error
 }
@@ -341,6 +371,15 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 	// both. R2's lockForJob 5-arg model makes the two operations
 	// mutually-exclusive consumers of the lock record.
 	//
+	// In DeferSettlement mode (v1.1 on-chain ledger + finalize-bot), this
+	// step is SKIPPED entirely: the on-chain Audit.finalize(jobID) — called
+	// by the finalize-bot after the dispute window — drives the lock
+	// consumption via Ledger.settleJob/releaseFromJob on-chain. Calling
+	// inline here would race with finalize() and revert with UnknownJob.
+	// PaidToWorker and Slashed stay zero; SettlementPending signals to
+	// callers that the actual payout/slash is observable via the
+	// ledger-monitor or audit-monitor once finalize lands.
+	//
 	// poolTaxRate is looked up via the worker's pool, if pooled.
 	var poolTaxRate float64
 	workerPool, pooled := o.Federation.PoolOf(job.Worker)
@@ -348,7 +387,9 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 		poolTaxRate = o.Federation.PoolTaxRate(workerPool)
 	}
 
-	if slashFraction > 0 {
+	if o.Config.DeferSettlement {
+		outcome.SettlementPending = true
+	} else if slashFraction > 0 {
 		slashed, _, relErr := o.Ledger.ReleaseFromJob(job.ID, slashFraction)
 		if relErr != nil {
 			wrapped := fmt.Errorf("orchestrator: %s: %w", "release", relErr)
@@ -431,25 +472,33 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 		o.Audit.ReportDetectedFraud(*auditOutcome)
 	}
 
-	// Step 12: Telemetry — slash / settle terminal events.
-	if slashFraction > 0 {
-		o.emit("job_slashed", map[string]any{
-			"job":            string(job.ID),
-			"worker":         string(job.Worker),
-			"value":          int64(job.Value),
-			"slash_fraction": slashFraction,
-			"slashed":        int64(outcome.Slashed),
-			"paid_to_worker": int64(outcome.PaidToWorker),
-		})
-	}
-	if slashFraction < 1.0 {
-		o.emit("job_settled", map[string]any{
-			"job":            string(job.ID),
-			"worker":         string(job.Worker),
-			"value":          int64(job.Value),
-			"paid_to_worker": int64(outcome.PaidToWorker),
-			"slash_fraction": slashFraction,
-		})
+	// Step 12: Telemetry — slash / settle terminal events. Suppressed in
+	// DeferSettlement mode because the actual payout/slashed amounts are
+	// unknown until the on-chain finalize lands; emitting these events
+	// with Slashed=0 / PaidToWorker=0 would mislead downstream observers
+	// into thinking the job settled for nothing. In v1.1 the finalize-bot
+	// (or ledger/audit monitors watching contract events) is the
+	// authoritative source for the terminal settlement telemetry.
+	if !o.Config.DeferSettlement {
+		if slashFraction > 0 {
+			o.emit("job_slashed", map[string]any{
+				"job":            string(job.ID),
+				"worker":         string(job.Worker),
+				"value":          int64(job.Value),
+				"slash_fraction": slashFraction,
+				"slashed":        int64(outcome.Slashed),
+				"paid_to_worker": int64(outcome.PaidToWorker),
+			})
+		}
+		if slashFraction < 1.0 {
+			o.emit("job_settled", map[string]any{
+				"job":            string(job.ID),
+				"worker":         string(job.Worker),
+				"value":          int64(job.Value),
+				"paid_to_worker": int64(outcome.PaidToWorker),
+				"slash_fraction": slashFraction,
+			})
+		}
 	}
 
 	return outcome, nil

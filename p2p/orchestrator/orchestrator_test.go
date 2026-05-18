@@ -691,6 +691,192 @@ func TestSubmit_ProviderRunErrorReleasesLock(t *testing.T) {
 	}
 }
 
+// ---------- DeferSettlement tests (Phase 8.1) ----------
+//
+// DeferSettlement=true makes Submit() stop after step 7 (audit posted)
+// without consuming the ledger lock. In v1.1 the on-chain finalize-bot
+// is what calls Audit.finalize(jobID) after the dispute window, which in
+// turn drives the contract's settleJob/releaseFromJob path. The
+// orchestrator must NOT race that flow by calling SettleJob /
+// ReleaseFromJob inline.
+//
+// Introspection note for downstream eth-based tests: the fakeLedger
+// here exposes Submit/Release/Lock call shape via the public fields
+// f.settles []settleCall, f.releases []releaseCall, f.lockCalls
+// []lockCall, and the current lock map via f.locks. The same "did the
+// terminal lock consumer fire" assertion in the eth.LedgerEngine tests
+// can read the contract's job-lock storage slot or watch for the
+// LockReleased / JobSettled events.
+
+// TestOrchestrator_DeferSettlement_PassPath: clean-audit job submitted
+// with DeferSettlement=true. SettleJob must NOT be called; the lock
+// record in the fake ledger must persist (the on-chain finalize would
+// consume it later). Audit-pass telemetry still fires, but the final
+// job_settled / job_slashed events do not (because the orchestrator
+// has no idea what the eventual payout will be).
+func TestOrchestrator_DeferSettlement_PassPath(t *testing.T) {
+	o, l, a, f, _ := newTestOrchestrator(t)
+	o.Config.DeferSettlement = true
+	a.audited = true
+	a.pass = true
+	a.severity = 0
+
+	job := makeJob("job-defer-pass", 10*types.ETH)
+	out, err := o.Submit(job)
+	if err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+
+	if !out.SettlementPending {
+		t.Errorf("SettlementPending: want true, got false")
+	}
+	if out.PaidToWorker != 0 {
+		t.Errorf("PaidToWorker: want 0 in deferred mode, got %d", out.PaidToWorker)
+	}
+	if out.Slashed != 0 {
+		t.Errorf("Slashed: want 0 in deferred mode, got %d", out.Slashed)
+	}
+	if out.SlashFraction != 0 {
+		t.Errorf("SlashFraction: want 0 on clean audit, got %v", out.SlashFraction)
+	}
+	if len(l.settles) != 0 {
+		t.Errorf("SettleJob must NOT be called in DeferSettlement mode; got %d calls", len(l.settles))
+	}
+	if len(l.releases) != 0 {
+		t.Errorf("ReleaseFromJob must NOT be called in DeferSettlement mode on clean audit; got %d calls", len(l.releases))
+	}
+	// Lock record must persist — the on-chain finalize is what eventually
+	// consumes it. fakeLedger.locks deletes the entry on settle/release.
+	if _, stillLocked := l.locks[job.ID]; !stillLocked {
+		t.Errorf("expected lock for job %s to persist in DeferSettlement mode; got cleared", job.ID)
+	}
+	// Lifecycle observability we DO still want: audit_pass telemetry,
+	// OnAuditOutcome rep update.
+	if !containsKind(f.emittedKinds, "audit_pass") {
+		t.Errorf("expected audit_pass telemetry even in deferred mode; emitted=%v", f.emittedKinds)
+	}
+	if f.onAuditCalled != 1 {
+		t.Errorf("expected OnAuditOutcome called once, got %d", f.onAuditCalled)
+	}
+	// Terminal job_settled / job_slashed events MUST NOT fire — the
+	// orchestrator doesn't know the eventual payout.
+	if containsKind(f.emittedKinds, "job_settled") {
+		t.Errorf("job_settled telemetry must not fire in deferred mode; emitted=%v", f.emittedKinds)
+	}
+	if containsKind(f.emittedKinds, "job_slashed") {
+		t.Errorf("job_slashed telemetry must not fire in deferred mode; emitted=%v", f.emittedKinds)
+	}
+}
+
+// TestOrchestrator_DeferSettlement_SlashPath: failed-audit job submitted
+// with DeferSettlement=true. ReleaseFromJob must NOT be called; lock
+// persists. SlashFraction is still computed (so the credit-repay
+// heuristic in step 8.5 knows the proportional payout), but Slashed
+// stays 0 because we don't actually consume the lock here.
+func TestOrchestrator_DeferSettlement_SlashPath(t *testing.T) {
+	o, l, a, f, _ := newTestOrchestrator(t)
+	o.Config.DeferSettlement = true
+	a.audited = true
+	a.pass = false
+	a.severity = 1.0 // full slash
+
+	job := makeJob("job-defer-slash", 10*types.ETH)
+	out, err := o.Submit(job)
+	if err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+
+	if !out.SettlementPending {
+		t.Errorf("SettlementPending: want true, got false")
+	}
+	if out.SlashFraction != 1.0 {
+		t.Errorf("SlashFraction: want 1.0 (computed from severity), got %v", out.SlashFraction)
+	}
+	if out.Slashed != 0 {
+		t.Errorf("Slashed: want 0 in deferred mode (on-chain finalize will set actual), got %d", out.Slashed)
+	}
+	if out.PaidToWorker != 0 {
+		t.Errorf("PaidToWorker: want 0 on slash path, got %d", out.PaidToWorker)
+	}
+	if len(l.settles) != 0 {
+		t.Errorf("SettleJob must NOT be called; got %d calls", len(l.settles))
+	}
+	if len(l.releases) != 0 {
+		t.Errorf("ReleaseFromJob must NOT be called in DeferSettlement mode; got %d calls", len(l.releases))
+	}
+	if _, stillLocked := l.locks[job.ID]; !stillLocked {
+		t.Errorf("expected lock for job %s to persist; got cleared", job.ID)
+	}
+	// Audit-side observability still happens.
+	if !containsKind(f.emittedKinds, "audit_fail") {
+		t.Errorf("expected audit_fail telemetry; emitted=%v", f.emittedKinds)
+	}
+	// ReportDetectedFraud is part of step 11 and still runs (it's
+	// observability, not a settlement consumer).
+	if a.reportFraudCnt != 1 {
+		t.Errorf("expected ReportDetectedFraud called once, got %d", a.reportFraudCnt)
+	}
+	// Terminal job_slashed event must NOT fire — Slashed is 0 here.
+	if containsKind(f.emittedKinds, "job_slashed") {
+		t.Errorf("job_slashed telemetry must not fire in deferred mode; emitted=%v", f.emittedKinds)
+	}
+}
+
+// TestOrchestrator_DeferSettlement_CreditRepayStillRuns: credit lives
+// in the off-chain Federation engine, NOT in the on-chain Ledger. The
+// repay decision is a function of the slashFraction (known at audit
+// time), so it can — and must — run even when ledger settlement is
+// deferred. Otherwise publishers would never get their credit back on
+// clean settles in v1.1.
+func TestOrchestrator_DeferSettlement_CreditRepayStillRuns(t *testing.T) {
+	o, l, _, f, _ := newTestOrchestrator(t)
+	o.Config.DeferSettlement = true
+	f.repCap = 10 // worker rep cap = 10 USDC
+	publisher := types.NodeID("pub-defer")
+	worker := types.NodeID("worker-defer")
+	if err := f.SetPerClientCreditAs(publisher, 200, 1_000); err != nil {
+		t.Fatalf("SetPerClientCredit: %v", err)
+	}
+
+	// jobValueUSDC = 50; shortfall = 40
+	job := pubWorkerJob("job-defer-credit", publisher, worker, 50*types.USDC)
+	out, err := o.Submit(job)
+	if err != nil {
+		t.Fatalf("Submit returned error: %v", err)
+	}
+
+	if !out.SettlementPending {
+		t.Errorf("SettlementPending: want true, got false")
+	}
+	if out.CreditConsumed != 40 {
+		t.Errorf("CreditConsumed: want 40, got %d", out.CreditConsumed)
+	}
+	// Clean settle (slashFraction == 0) → full repay even in deferred
+	// mode. The off-chain federation ledger doesn't depend on the
+	// on-chain finalize.
+	if out.CreditRepaid != 40 {
+		t.Errorf("CreditRepaid: want 40 (clean audit, deferred settle), got %d", out.CreditRepaid)
+	}
+	debt, _ := f.OutstandingDebt(publisher, worker)
+	if debt != 0 {
+		t.Errorf("debt after deferred-mode clean settle: want 0, got %d", debt)
+	}
+	if !containsKind(f.emittedKinds, "credit_consumed") {
+		t.Errorf("missing credit_consumed telemetry: %v", f.emittedKinds)
+	}
+	if !containsKind(f.emittedKinds, "credit_repaid") {
+		t.Errorf("missing credit_repaid telemetry: %v", f.emittedKinds)
+	}
+	// Ledger settle must still be deferred — credit-repay running does
+	// not imply ledger-settle running.
+	if len(l.settles) != 0 {
+		t.Errorf("SettleJob must NOT be called in DeferSettlement mode; got %d calls", len(l.settles))
+	}
+	if _, stillLocked := l.locks[job.ID]; !stillLocked {
+		t.Errorf("expected lock for job %s to persist; got cleared", job.ID)
+	}
+}
+
 // 8. Telemetry events emitted in expected sequence on happy path.
 func TestSubmit_TelemetrySequence(t *testing.T) {
 	o, _, a, f, _ := newTestOrchestrator(t)
