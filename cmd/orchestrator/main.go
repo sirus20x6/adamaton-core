@@ -54,6 +54,7 @@ import (
 	"github.com/sirus20x6/adamaton-core/p2p/eth"
 	"github.com/sirus20x6/adamaton-core/p2p/iface"
 	"github.com/sirus20x6/adamaton-core/p2p/orchestrator"
+	"github.com/sirus20x6/adamaton-core/p2p/stealth"
 	"github.com/sirus20x6/adamaton-core/p2p/types"
 )
 
@@ -88,6 +89,13 @@ type cliConfig struct {
 	grantVerifierRole  bool
 	auditThresholdUSDC int64
 	dryRun             bool
+
+	// Phase 8.2 stealth-payment opt-in. When non-empty, the orchestrator
+	// turns on StealthMode and attaches the meta-address to the Job; the
+	// orchestrator derives a one-time stealth address per submission +
+	// calls Ledger.CommitStealth. Eventual settle (via finalize-bot)
+	// transparently routes payment to the stealth address.
+	stealthMeta []byte
 }
 
 func main() {
@@ -119,6 +127,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		grantVerifierRole  bool
 		auditThresholdUSDC int64
 		dryRun             bool
+		stealthMetaArg     string
 	)
 	fs.StringVar(&rpc, "rpc", "", "RPC URL (required; ws:// or wss:// preferred for live event readback)")
 	fs.Int64Var(&chainID, "chain-id", 0, "expected chain ID (required)")
@@ -136,6 +145,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&grantVerifierRole, "grant-verifier-role", false, "before submitting, call Audit.grantRole(VERIFIER_ROLE, signer). One-time setup; safe if already granted")
 	fs.Int64Var(&auditThresholdUSDC, "audit-threshold", defaultAuditThresholdUSDC, "force-audit threshold in USDC (0 = always force-audit)")
 	fs.BoolVar(&dryRun, "dry-run", false, "validate config + print resolved job spec, do not call Submit()")
+	fs.StringVar(&stealthMetaArg, "stealth-meta", "", "Phase 8.2 stealth mode: meta-address (st:eth:0x… / 0x… / file path) of the recipient worker. When set, orchestrator enables StealthMode + derives a one-time stealth address per submission")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -146,7 +156,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	cfg, err := resolveConfig(rpc, chainID, auditAddrFlag, ledgerAddrFlag, federationAddrFlag, registryAddrFlag,
 		keyFile, keyEnv, jobID, jobValueUSDC, jobPrecision, jobPayloadStr,
-		deferSettlement, grantVerifierRole, auditThresholdUSDC, dryRun)
+		deferSettlement, grantVerifierRole, auditThresholdUSDC, dryRun, stealthMetaArg)
 	if err != nil {
 		fmt.Fprintf(stderr, "config error: %v\n", err)
 		return exitConfig
@@ -230,19 +240,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 			},
 			HighValueAuditThreshold: types.USDC * types.Money(cfg.auditThresholdUSDC),
 			DeferSettlement:         cfg.deferSettlement,
+			StealthMode:             len(cfg.stealthMeta) > 0,
 		},
 	}
 
 	job := types.Job{
-		ID:        types.JobID(cfg.jobID),
-		Category:  types.JobEmbedding,
-		Model:     "BGE-M3",
-		Precision: cfg.jobPrecision,
-		Payload:   cfg.jobPayload,
-		Value:     types.USDC * types.Money(cfg.jobValueUSDC),
-		OfferedAt: time.Now(),
-		Publisher: founderNodeID,
-		Worker:    founderNodeID,
+		ID:                 types.JobID(cfg.jobID),
+		Category:           types.JobEmbedding,
+		Model:              "BGE-M3",
+		Precision:          cfg.jobPrecision,
+		Payload:            cfg.jobPayload,
+		Value:              types.USDC * types.Money(cfg.jobValueUSDC),
+		OfferedAt:          time.Now(),
+		Publisher:          founderNodeID,
+		Worker:             founderNodeID,
+		StealthMetaAddress: cfg.stealthMeta,
 	}
 
 	fmt.Fprintf(stderr, "orchestrator: submitting job_id=%s value=%d category=%s precision=%s\n",
@@ -440,6 +452,7 @@ func resolveConfig(
 	deferSettlement, grantVerifierRole bool,
 	auditThresholdUSDC int64,
 	dryRun bool,
+	stealthMetaArg string,
 ) (*cliConfig, error) {
 	cfg := &cliConfig{
 		rpc:                rpc,
@@ -527,7 +540,39 @@ func resolveConfig(
 	if cfg.auditThresholdUSDC < 0 {
 		return nil, fmt.Errorf("--audit-threshold must be >= 0, got %d", cfg.auditThresholdUSDC)
 	}
+
+	if stealthMetaArg != "" {
+		// Accept either an inline string (st:eth:0x..., 0x..., or bare
+		// 132-hex) or a path to a file containing one. ParseMetaAddress
+		// validates the shape either way.
+		raw, err := loadStealthMetaArg(stealthMetaArg)
+		if err != nil {
+			return nil, fmt.Errorf("--stealth-meta: %w", err)
+		}
+		meta, err := stealth.ParseMetaAddress(raw)
+		if err != nil {
+			return nil, fmt.Errorf("--stealth-meta: %w", err)
+		}
+		// Store as raw 66-byte form so the orchestrator's commit path
+		// can pass it through Job.StealthMetaAddress directly.
+		cfg.stealthMeta = meta.Bytes()
+	}
 	return cfg, nil
+}
+
+func loadStealthMetaArg(arg string) (string, error) {
+	if strings.HasPrefix(arg, stealth.MetaAddressPrefix) || strings.HasPrefix(arg, "0x") {
+		return strings.TrimSpace(arg), nil
+	}
+	// Inline raw hex (132 chars)?
+	if len(strings.TrimSpace(arg)) == stealth.MetaAddressLen*2 {
+		return strings.TrimSpace(arg), nil
+	}
+	b, err := os.ReadFile(arg)
+	if err != nil {
+		return "", fmt.Errorf("read meta-address %s: %w", arg, err)
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 const usage = `orchestrator — single-shot v1.0/v1.1 job lifecycle driver
