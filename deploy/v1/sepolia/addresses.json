@@ -1,17 +1,17 @@
 {
-  "chain": "base-sepolia",
-  "chain_id": 84532,
-  "deployed_at": "",
+  "chain": "sepolia",
+  "chain_id": 11155111,
+  "deployed_at": "2026-05-18T05:09:50Z",
   "tx_hashes": {
-    "Registry": "",
-    "Ledger": "",
-    "Federation": "",
-    "Audit": ""
+    "Registry": "0x8643a2957baf7ebbe0ab49fbe6599954a42c9e71c88000081b1e56c1bdbf3bed",
+    "Ledger": "0xee60836298debd54ba91ea1bbff444a138abc41f898fda258011cab61f935e81",
+    "Federation": "0x0b87887d821f4d19d95daddd4dc199c78142e70d6591175950bcbae5a2f811cf",
+    "Audit": "0xdd3b9aa0b2d57f9150392b924c71757769f2acc5e7d3b9841c332230d71c0789"
   },
   "contracts": {
-    "Registry": "",
-    "Ledger": "",
-    "Federation": "",
-    "Audit": ""
+    "Registry": "0xfa24dba9dbfe703133388e81af92b694b71e2d16",
+    "Ledger": "0x6dced8becbc68b2454ba03756078f0242578737d",
+    "Federation": "0xe9b840d0454161742eb65b295af4d0aa3723026e",
+    "Audit": "0xf3922cf86227301ac9a6b856fe6b577a09f96670"
   }
 }

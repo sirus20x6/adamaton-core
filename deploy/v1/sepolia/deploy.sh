@@ -59,7 +59,10 @@ if [[ "${ADAMATON_TOR}" == "1" ]]; then
         echo "         or: ADAMATON_TOR=0 to bypass Tor (see PRIVACY.md)" >&2
         exit 1
     fi
-    TOR_WRAP=(torsocks --)
+    # torsocks 2.5+ does not accept `--` as an option terminator; it
+    # treats `--` as a literal command name and fails with
+    # "ERROR: -- cannot be found." Pass the wrapped command directly.
+    TOR_WRAP=(torsocks)
     echo ">> ADAMATON_TOR=1: forge + RPC traffic will route through Tor"
 else
     TOR_WRAP=()
