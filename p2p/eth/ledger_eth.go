@@ -282,6 +282,50 @@ func (e *LedgerEngine) ReleaseFromJob(jobID types.JobID, slashFraction float64) 
 	return slashed, returned, nil
 }
 
+// --- v1.2 admin force-release ---------------------------------------------
+
+// AdminReleaseFromJob force-unwinds a stranded on-chain lock without
+// slashing or settling. Both parties (worker and publisher) get their
+// full deposits refunded to their available balances. Intended for
+// locks the orchestrator created and then abandoned before any audit
+// outcome posted on chain (provider error, audit-machinery error —
+// see p2p/orchestrator.releaseLockOnError under DeferSettlement).
+//
+// Caller must be DEFAULT_ADMIN_ROLE on the on-chain Ledger contract.
+// `reason` is a short ASCII tag (e.g. "provider_error", "audit_error",
+// "manual_recovery") that is keccak256-hashed and emitted in the
+// LockAdminReleased event for audit-trail purposes; the contract does
+// NOT interpret it.
+//
+// Does NOT simulate first — there's no return value to capture, just a
+// state mutation. We submit directly and surface revert reasons through
+// the wait-mined path.
+func (e *LedgerEngine) AdminReleaseFromJob(jobID types.JobID, reason string) error {
+	led, err := e.ledger()
+	if err != nil {
+		return err
+	}
+	if e.signer == nil {
+		return ErrNoSigner
+	}
+	jid := jobIDToBytes32(jobID)
+	reasonHash := reasonToHash(reason)
+
+	opts, err := e.writeOpts()
+	if err != nil {
+		return err
+	}
+	tx, err := led.AdminReleaseFromJob(opts, jid, reasonHash)
+	if err != nil {
+		e.signer.invalidateNonce()
+		return fmt.Errorf("%w: adminReleaseFromJob: %v", ErrRPC, err)
+	}
+	if _, err := e.signer.WaitMined(e.ctx, e.client.RPC(), tx); err != nil {
+		return err
+	}
+	return nil
+}
+
 // --- iface.LedgerEngine: settlement ---------------------------------------
 
 // SettleJob is the clean-path consumer of the lock record. The contract

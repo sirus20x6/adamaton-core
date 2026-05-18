@@ -456,14 +456,25 @@ is logged but not propagated; the lock survives.
 
 - **Fix the upstream subsystem** (provider, audit). The orchestrator
   cannot recover the stranded locks on its own.
-- **Sweep the orphans manually** from the admin or `Audit` proxy
-  (whichever holds `AUDIT_ROLE` on Ledger). The canonical sweeper would
-  call `Ledger.releaseFromJob(jobID, 0)` for each orphaned jobID. No
-  tooling for this ships in core — capture the affected jobIDs and
-  build a one-shot script that calls `releaseFromJob` from an EOA
-  holding `AUDIT_ROLE`. Track this as a v1.2 follow-up: the
-  orchestrator's clean-release fallback needs either an admin path or
-  graceful degradation to "leave a lock note for the operator".
+- **Sweep the orphans via the v1.2 admin force-release**
+  (`Ledger.adminReleaseFromJob(jobID, reasonHash)`). Callable by any
+  address holding `DEFAULT_ADMIN_ROLE` — the operator's admin EOA in
+  v1.0/v1.1 deployments. Refunds both worker stake and publisher gross
+  to their available balances; no slash, no settle, no tax. Emits
+  `LockAdminReleased(jobId, worker, publisher, stakeWei, grossWei,
+  reasonHash)` for audit trail. Use `cast send` directly:
+  ```bash
+  REASON=$(cast keccak "provider_error")
+  cast send "$LEDGER" "adminReleaseFromJob(bytes32,bytes32)" \
+      "$JOB_ID" "$REASON" \
+      --account admin --rpc-url "$RPC"
+  ```
+  Or from Go via `eth.LedgerEngine.AdminReleaseFromJob(jobID, reason)`.
+- The v1.0 fallback (orchestrator-side `releaseFromJob` via an
+  `AUDIT_ROLE` holder) is still available if the operator chose to
+  grant that role, but the admin path above is the recommended one for
+  v1.2+ since it doesn't conflate "admin recovery" with "audit-driven
+  settlement".
 - **Audit failures:** RUNBOOK-AUDIT.md.
 - **Add the per-step metric** at the embed site.
 
@@ -585,11 +596,16 @@ cast call "$LEDGER" \
   "$WORKER" "$PUBLISHER" "$JOB" "$STAKE_WEI" "$GROSS_WEI" \
   --from "$SIGNER" --rpc-url "$RPC"
 
-# 11. Manually release a stranded lock (e.g. one that was created but
-#     never audited because the orchestrator crashed mid-flight).
-#     slashFraction is bps; 0 means clean release.
-cast send "$LEDGER" "releaseFromJob(bytes32,uint16)" \
-  "$JOB" "0" --account orchestrator --rpc-url "$RPC"
+# 11. Force-release a stranded lock (v1.2). For locks created but
+#     never audited (orchestrator bailed pre-audit). Caller must hold
+#     DEFAULT_ADMIN_ROLE on Ledger. Both worker stake and publisher
+#     gross are refunded to their available balances; no slash, no
+#     settle, no tax. reasonHash is keccak256 of an arbitrary ASCII
+#     tag for the LockAdminReleased event (audit-trail only — the
+#     contract does not interpret it).
+REASON=$(cast keccak "provider_error")
+cast send "$LEDGER" "adminReleaseFromJob(bytes32,bytes32)" \
+  "$JOB" "$REASON" --account admin --rpc-url "$RPC"
 ```
 
 `cast` is part of [foundry](https://book.getfoundry.sh/); install with
