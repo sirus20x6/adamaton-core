@@ -292,8 +292,9 @@ cast balance "$SIGNER" --rpc-url "$RPC"
 # 3. On-chain outcome for a jobId observed in /outcomes
 #    (replace $JOB with the 0x-prefixed bytes32).
 cast call "$AUDIT" \
-  "outcomes(bytes32)(address,bool,uint16,uint64)" \
+  "outcomes(bytes32)(bytes32,address,uint16,bool,int16,uint64,uint64)" \
   "$JOB" --rpc-url "$RPC"
+# Returns (jobId, worker, similarityBps, pass, severityBps, postedAt, finalizesAt).
 
 # 4. Has the outcome been finalized?
 #    (In v1.0 this is expected to remain false forever — see the v1.0
