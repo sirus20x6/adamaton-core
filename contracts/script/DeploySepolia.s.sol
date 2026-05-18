@@ -4,20 +4,26 @@ pragma solidity ^0.8.28;
 import {Script, console2} from "forge-std/Script.sol";
 import {Deploy} from "./Deploy.s.sol";
 
-/// @title DeploySepolia — wrapper that runs Deploy.s.sol against Base
-///         Sepolia (chainId 84532).
+/// @title DeploySepolia — wrapper that runs Deploy.s.sol against
+///         either Base Sepolia (chainId 84532) or Sepolia
+///         mainnet-shadow (chainId 11155111). The contracts are
+///         chain-agnostic; this wrapper just gates against accidental
+///         mainnet / Anvil deploys.
 /// @dev    Requires SAFE_ADDRESS to be set in the environment. Other
 ///         parameters (ORCHESTRATOR_ADDRESS, VERIFIER_QUORUM,
 ///         MIN_DONATION_WEI) fall through to Deploy's env-var lookup.
-///         Reverts before broadcasting if the chain id mismatches so a
-///         mis-rpc'd run can't accidentally deploy to the wrong network.
+///         Reverts before broadcasting if the chain id is anything
+///         other than the two recognized testnets so a mis-rpc'd run
+///         can't accidentally deploy to mainnet or a fork.
 contract DeploySepolia is Script {
     uint256 internal constant BASE_SEPOLIA_CHAIN_ID = 84_532;
+    uint256 internal constant SEPOLIA_CHAIN_ID = 11_155_111;
 
     function run() external returns (Deploy.Deployed memory d) {
         require(
-            block.chainid == BASE_SEPOLIA_CHAIN_ID,
-            "DeploySepolia: chainId is not Base Sepolia (84532)"
+            block.chainid == BASE_SEPOLIA_CHAIN_ID ||
+                block.chainid == SEPOLIA_CHAIN_ID,
+            "DeploySepolia: chainId is not Base Sepolia (84532) or Sepolia (11155111)"
         );
 
         address safe = vm.envAddress("SAFE_ADDRESS");
