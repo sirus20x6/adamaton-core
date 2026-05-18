@@ -24,7 +24,7 @@ forge build >/dev/null
 
 mkdir -p abi
 
-contracts=(Registry Ledger Federation Audit IRegistry ILedger IFederation IAudit)
+contracts=(Registry Ledger Federation Audit StealthAnnouncer IRegistry ILedger IFederation IAudit IStealthAnnouncer)
 exported=0
 for c in "${contracts[@]}"; do
     src="out/$c.sol/$c.json"

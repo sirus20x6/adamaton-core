@@ -71,6 +71,8 @@ func runStealth(args []string, stdout, stderr io.Writer) int {
 		return runStealthAddress(args[1:], stdout, stderr)
 	case "scan":
 		return runStealthScan(args[1:], stdout, stderr)
+	case "publish":
+		return runStealthPublish(args[1:], stdout, stderr)
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, stealthUsage)
 		return exitOK
@@ -99,6 +101,7 @@ subcommands:
   gen       generate (spending, viewing) keypair + meta-address
   address   derive a one-time stealth address from a recipient meta-address
   scan      match Announce events against a worker keypair, recover spending keys
+  publish   write a stealth meta-address to Registry.setStealthMetaAddress on-chain
 
 flags vary by subcommand; pass --help to any subcommand for details.
 
