@@ -286,12 +286,12 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 	// return.
 	receipt, err := o.Provider.Run(job)
 	if err != nil {
-		// Best-effort lock release on provider failure. We propagate
-		// the original provider error; release errors are logged only.
-		if _, _, relErr := o.Ledger.ReleaseFromJob(job.ID, 0); relErr != nil {
-			slog.Error("failed to release lock after provider error",
-				"job", string(job.ID), "release_err", relErr)
-		}
+		// Best-effort lock release on provider failure. In DeferSettlement
+		// mode we leave the lock parked: under eth.LedgerEngine the
+		// inline release would revert (AUDIT_ROLE is the Audit proxy, not
+		// the orchestrator signer). The lock will require admin or
+		// finalize-bot cleanup; logged so operators can track it.
+		o.releaseLockOnError(job.ID, "provider_error")
 		wrapped := fmt.Errorf("orchestrator: %s: %w", "execute", err)
 		outcome.Error = wrapped
 		o.emit("job_rejected", map[string]any{
@@ -313,10 +313,7 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 		forced, fErr := o.Audit.ForceAudit(job, receipt)
 		if fErr != nil {
 			// Audit machinery failure: release lock clean and propagate.
-			if _, _, relErr := o.Ledger.ReleaseFromJob(job.ID, 0); relErr != nil {
-				slog.Error("failed to release lock after audit error",
-					"job", string(job.ID), "release_err", relErr)
-			}
+			o.releaseLockOnError(job.ID, "audit_error")
 			wrapped := fmt.Errorf("orchestrator: %s: %w", "audit", fErr)
 			outcome.Error = wrapped
 			return outcome, wrapped
@@ -326,10 +323,7 @@ func (o *Orchestrator) Submit(job types.Job) (Outcome, error) {
 	} else {
 		wasAudited, oc, aErr := o.Audit.SubmitJobForAudit(job, receipt)
 		if aErr != nil {
-			if _, _, relErr := o.Ledger.ReleaseFromJob(job.ID, 0); relErr != nil {
-				slog.Error("failed to release lock after audit error",
-					"job", string(job.ID), "release_err", relErr)
-			}
+			o.releaseLockOnError(job.ID, "audit_error")
 			wrapped := fmt.Errorf("orchestrator: %s: %w", "audit", aErr)
 			outcome.Error = wrapped
 			return outcome, wrapped
@@ -658,6 +652,33 @@ func severityToSlashFraction(severity float64) float64 {
 		return 1.0
 	default:
 		return severity
+	}
+}
+
+// releaseLockOnError handles the error-path lock release for the main
+// Submit() flow. In v1.0 inline mode (DeferSettlement=false) it calls
+// Ledger.ReleaseFromJob(jobID, 0) and logs any failure. In v1.1
+// deferred mode (DeferSettlement=true) it does NOT call ReleaseFromJob
+// at all — under eth.LedgerEngine that call reverts because AUDIT_ROLE
+// is held by the Audit proxy contract, not by the orchestrator's
+// signer. The lock is left parked on chain; operators must use an
+// admin force-release path (v1.2 follow-up) or wait for a posted
+// audit outcome to clean it up via the finalize-bot. The
+// `orchestrator: lock parked` log line tags this so ops can monitor.
+//
+// reason is a short kebab-case label for the failure mode
+// (e.g. "provider_error", "audit_error") so the log can be correlated
+// with the structured telemetry event the caller emits next.
+func (o *Orchestrator) releaseLockOnError(jobID types.JobID, reason string) {
+	if o.Config.DeferSettlement {
+		slog.Info("orchestrator: lock parked (DeferSettlement)",
+			"job", string(jobID), "reason", reason,
+			"note", "release deferred to finalize path or v1.2 admin tool")
+		return
+	}
+	if _, _, relErr := o.Ledger.ReleaseFromJob(jobID, 0); relErr != nil {
+		slog.Error("failed to release lock after orchestrator error",
+			"job", string(jobID), "reason", reason, "release_err", relErr)
 	}
 }
 

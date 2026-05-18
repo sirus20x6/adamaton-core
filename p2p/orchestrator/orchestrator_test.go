@@ -692,6 +692,53 @@ func TestSubmit_ProviderRunErrorReleasesLock(t *testing.T) {
 	}
 }
 
+// Phase 8.1.1: with DeferSettlement=true, error-path lock releases are
+// gated off. The lock stays parked on the ledger; under eth.LedgerEngine
+// this is the only way to avoid an AccessControl revert (AUDIT_ROLE is
+// held by the Audit proxy, not the orchestrator signer). The lock will
+// require either the finalize-bot to consume it (if an audit outcome
+// eventually gets posted) or a v1.2 admin force-release.
+func TestSubmit_DeferSettlement_ProviderError_LockParked(t *testing.T) {
+	o, l, _, _, p := newTestOrchestrator(t)
+	o.Config.DeferSettlement = true
+	p.runErr = errors.New("worker disconnected")
+
+	job := makeJob("job-defer-provider-err", 10*types.ETH)
+	_, err := o.Submit(job)
+	if err == nil {
+		t.Fatalf("expected provider error to propagate")
+	}
+	if len(l.releases) != 0 {
+		t.Errorf("expected NO ReleaseFromJob call in DeferSettlement mode after provider error, got %d", len(l.releases))
+	}
+	if _, stillLocked := l.locks[job.ID]; !stillLocked {
+		t.Errorf("expected lock to remain parked under DeferSettlement; lock map: %+v", l.locks)
+	}
+	if len(l.settles) != 0 {
+		t.Errorf("expected no settlement, got %d", len(l.settles))
+	}
+}
+
+// Phase 8.1.1: the audit-machinery error path is gated identically.
+func TestSubmit_DeferSettlement_AuditError_LockParked(t *testing.T) {
+	o, l, a, _, _ := newTestOrchestrator(t)
+	o.Config.DeferSettlement = true
+	o.Config.HighValueAuditThreshold = 0 // force ForceAudit path
+	a.forceErr = errors.New("audit pipeline wedged")
+
+	job := makeJob("job-defer-audit-err", 200*types.ETH)
+	_, err := o.Submit(job)
+	if err == nil {
+		t.Fatalf("expected audit error to propagate")
+	}
+	if len(l.releases) != 0 {
+		t.Errorf("expected NO ReleaseFromJob call in DeferSettlement mode after audit error, got %d", len(l.releases))
+	}
+	if _, stillLocked := l.locks[job.ID]; !stillLocked {
+		t.Errorf("expected lock to remain parked under DeferSettlement; lock map: %+v", l.locks)
+	}
+}
+
 // ---------- DeferSettlement tests (Phase 8.1) ----------
 //
 // DeferSettlement=true makes Submit() stop after step 7 (audit posted)
