@@ -263,6 +263,90 @@ contract RegistryTest is Test {
     }
 
     // ──────────────────────────────────────────────────────────────────
+    // idComm (Phase 8.3 PR 7) — self-service Semaphore identity commitment
+    // ──────────────────────────────────────────────────────────────────
+
+    function test_idComm_defaultZero() public {
+        vm.prank(federation);
+        uint256 tokenId = registry.mintIdentity(alice, bytes32(0));
+        assertEq(registry.idCommOf(tokenId), bytes32(0));
+        assertEq(registry.idCommOfNode(alice), bytes32(0));
+    }
+
+    function test_registerIdComm_happyPath() public {
+        vm.prank(federation);
+        uint256 tokenId = registry.mintIdentity(alice, bytes32(0));
+
+        bytes32 idComm = keccak256("alice-idComm");
+        vm.expectEmit(true, false, false, true, address(registry));
+        emit Registry.IdCommRegistered(tokenId, bytes32(0), idComm);
+
+        vm.prank(alice);
+        registry.registerIdComm(idComm);
+
+        assertEq(registry.idCommOf(tokenId), idComm);
+        assertEq(registry.idCommOfNode(alice), idComm);
+    }
+
+    function test_registerIdComm_rotationAllowed() public {
+        vm.prank(federation);
+        uint256 tokenId = registry.mintIdentity(alice, bytes32(0));
+
+        bytes32 first = keccak256("first");
+        bytes32 second = keccak256("second");
+
+        vm.prank(alice);
+        registry.registerIdComm(first);
+
+        vm.expectEmit(true, false, false, true, address(registry));
+        emit Registry.IdCommRegistered(tokenId, first, second);
+        vm.prank(alice);
+        registry.registerIdComm(second);
+
+        assertEq(registry.idCommOf(tokenId), second);
+    }
+
+    function test_registerIdComm_revertsOnZero() public {
+        vm.prank(federation);
+        registry.mintIdentity(alice, bytes32(0));
+        vm.prank(alice);
+        vm.expectRevert(Registry.ZeroIdComm.selector);
+        registry.registerIdComm(bytes32(0));
+    }
+
+    function test_registerIdComm_revertsForNonHolder() public {
+        // bob has no minted identity.
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(Registry.NotMinted.selector, bob));
+        registry.registerIdComm(keccak256("bob"));
+    }
+
+    function test_idCommOf_revertsOnUnknownToken() public {
+        vm.expectRevert(abi.encodeWithSelector(Registry.TokenDoesNotExist.selector, 7));
+        registry.idCommOf(7);
+    }
+
+    function test_idCommOfNode_revertsForUnminted() public {
+        vm.expectRevert(abi.encodeWithSelector(Registry.NotMinted.selector, bob));
+        registry.idCommOfNode(bob);
+    }
+
+    function test_burnIdentity_clearsIdComm() public {
+        vm.prank(federation);
+        uint256 tokenId = registry.mintIdentity(alice, bytes32(0));
+        vm.prank(alice);
+        registry.registerIdComm(keccak256("alice"));
+
+        vm.prank(federation);
+        registry.burnIdentity(tokenId);
+
+        // Re-mint reuses a fresh tokenId; the old idComm must not leak.
+        vm.prank(federation);
+        uint256 t2 = registry.mintIdentity(alice, bytes32(0));
+        assertEq(registry.idCommOf(t2), bytes32(0));
+    }
+
+    // ──────────────────────────────────────────────────────────────────
     // UUPS upgrade gating
     // ──────────────────────────────────────────────────────────────────
 

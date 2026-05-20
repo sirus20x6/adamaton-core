@@ -21,4 +21,12 @@ interface IRegistry {
 
     function stealthMetaAddressOf(uint256 tokenId) external view returns (bytes memory);
     function setStealthMetaAddress(uint256 tokenId, bytes calldata meta) external;
+
+    /// @notice Phase 8.3 (PR 7) — Semaphore identity commitment per
+    ///         token. `registerIdComm` is self-service (token owner),
+    ///         since only the worker knows the preimage. The audit
+    ///         accumulator attributes outcome leaves to `idCommOfNode`.
+    function registerIdComm(bytes32 idComm) external;
+    function idCommOf(uint256 tokenId) external view returns (bytes32);
+    function idCommOfNode(address node) external view returns (bytes32);
 }
