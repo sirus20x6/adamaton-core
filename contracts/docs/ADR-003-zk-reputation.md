@@ -82,52 +82,109 @@ Nova is ruled out for v1.2: its per-proof bytes blow past Sepolia tx
 budget and on-chain verification is impractical without recursion
 support that EVM doesn't expose cheaply.
 
-### Circuit shape
+### Hash function: Poseidon (REVISED 2026-05-19)
+
+The original draft of this ADR used keccak256 for both the leaf hash
+and the Merkle-tree pair hash, with a note that Poseidon was "v1.3
+work". Implementation of the circuit forced the issue earlier: a
+keccak gadget in circom is ~150k constraints, and the reputation
+circuit needs ~336 hashes (16 leaves × 20-deep Merkle paths). That's
+~50M constraints — ~200× over the Powers-of-Tau pot18 ceiling and
+impractical to set up or prove.
+
+**Decision: Poseidon over bn254.** ~150 constraints/hash → the whole
+circuit lands around ~300k constraints, comfortably inside pot18. The
+cost: Poseidon ≠ keccak, so the on-chain Audit leaf emission and the
+Go-side leaf/tree hashing must ALSO use Poseidon. Migration is staged
+as PRs 4b-1 … 4b-3 (see rollout). Go-side Poseidon comes from
+`github.com/iden3/go-iden3-crypto/poseidon` (the canonical bn254
+implementation, matching circomlib's `poseidon.circom` + the
+generated Solidity verifier).
+
+### Leaf authenticity: chain-side audit accumulator + nullifier (REVISED 2026-05-19)
+
+The original draft had each worker maintain their OWN Merkle tree and
+the circuit prove inclusion against the worker's
+`Registry.commitmentRoot`. That is **unsound**: a malicious worker
+can insert fabricated leaves into their own tree and prove against
+them — the circuit only checks "this leaf is in MY tree", not "an
+Audit verifier attested this leaf". There is no cryptographic barrier
+to inventing reputation.
+
+Two fixes were weighed:
+
+- **(a) Verify verifier ECDSA signatures inside the circuit.** Sound,
+  but secp256k1 ECDSA in a circom circuit is ~1M constraints per
+  signature; 16 leaves × 2-of-N quorum = ~32M constraints. Back over
+  the ceiling.
+
+- **(b) Chain-side audit accumulator + Semaphore-style nullifier.**
+  Chosen. The Audit contract maintains a single global incremental
+  Merkle tree of every leaf it has ever emitted (the "audit
+  accumulator"). The contract is the trusted attester — a leaf is in
+  the accumulator IFF the Audit contract put it there after the
+  verifier-quorum check that already gates `postOutcome`. Workers
+  prove inclusion in the GLOBAL accumulator, not a self-maintained
+  tree. Privacy is preserved with a worker-identity commitment +
+  nullifier so the verifier learns neither which worker nor which
+  leaves.
+
+Under (b), `Registry.commitmentRoot` is repurposed: it no longer holds
+a per-worker tree root. Instead the worker's identity token stores an
+**identity commitment** `idComm = Poseidon(idSecret, idTrapdoor)`
+(Semaphore convention). Audit outcomes are attributed to `idComm`
+rather than the worker EOA, so the public chain shows audits against
+opaque commitments, not addresses.
+
+### Circuit shape (REVISED)
 
 ```
 public inputs:
-    commitmentRoot   : bytes32      // worker's current Registry commitmentRoot
-    minAuditedPasses : uint8        // predicate: "I have at least this many passes"
-    maxSeverityBps   : uint16       // predicate: "sum of severity bps ≤ this"
-    contextHash      : bytes32      // domain separation (see "context-binding" below)
+    accumulatorRoot  : field     // Audit contract's current audit-tree root
+    minAuditedPasses : uint8     // predicate: "I have ≥ this many passes"
+    maxSeverityBps   : uint16    // predicate: "sum of severity bps ≤ this"
+    contextHash      : field     // domain separation (binds proof to one job)
+    nullifierHash    : field     // Poseidon(idNullifier, contextHash) — prevents
+                                 // proof reuse for the same job; published so
+                                 // the verifier contract can store-and-reject
+                                 // duplicates.
 
-private inputs (per included leaf i in 0..N-1, N variable up to maxN):
-    jobId_i          : bytes32
-    pass_i           : bool         (constrained: pass_i = true for counted leaves)
-    severityBps_i    : int16
-    verifierSigs_i   : bytes32[k]   (k = audit verifier quorum)
-    merklePath_i     : bytes32[depth]
-    merklePathIdx_i  : uint[depth]  (left/right bits)
+private inputs:
+    idSecret         : field             // worker's Semaphore identity secret
+    idTrapdoor       : field             // worker's Semaphore identity trapdoor
+    // per included leaf i in 0..maxN-1:
+    jobId_i          : field
+    pass_i           : bool
+    severityBps_i    : field
+    leafIndex_i      : uint               // position in the accumulator
+    merklePath_i     : field[depth]
+    merklePathIdx_i  : bit[depth]
+    includeFlag_i    : bool
 
 constraints:
-    1. For each i: hash(jobId_i, pass_i, severityBps_i, verifierSigs_i) == leaf_i
-    2. For each i: MerkleVerify(leaf_i, merklePath_i, merklePathIdx_i, commitmentRoot)
-    3. For each i: pass_i == true                       (skip non-passes)
-    4. All leaves distinct: hash(jobId_i) pairwise != hash(jobId_j) for i!=j
-    5. count(leaves) >= minAuditedPasses                (predicate)
-    6. sum(severityBps_i) <= maxSeverityBps             (predicate)
-    7. contextHash == publicInputsHash(...)             (binding to consumer; see below)
+    1. idComm = Poseidon(idSecret, idTrapdoor)
+    2. For each included i:
+         leaf_i = Poseidon(jobId_i, idComm, pass_i, severityBps_i)
+         MerkleVerify(leaf_i, merklePath_i, merklePathIdx_i, accumulatorRoot) == 1
+         pass_i == 1
+         0 ≤ severityBps_i ≤ 10000
+    3. count(includeFlag_i) ≥ minAuditedPasses
+    4. sum(includeFlag_i × severityBps_i) ≤ maxSeverityBps
+    5. leafIndex_i pairwise distinct across included slots (no double-count)
+    6. nullifierHash == Poseidon(idSecret, contextHash)  (replay guard)
+    7. contextHash is a pass-through public output the verifier re-derives
 ```
 
-Tree depth fixed at 20 (covers 1M leaves; well past v1.x scale).
-maxN fixed at 16 per proof (a job rarely needs more than that to
-prove "qualified worker"; larger N means longer proving time + bigger
-witness).
+The leaf binds to `idComm` (NOT the worker EOA), so an observer
+correlating the accumulator can't map a leaf to a worker without the
+identity secret. The nullifier makes a proof single-use per
+`contextHash` (one job); the verifier contract records spent
+nullifiers and rejects replays.
 
-The fixed `maxN` matters: variable-N circuits multiply proving time
-linearly. With maxN=16 we pad unused slots with a sentinel leaf that
-the circuit short-circuits past (the constraints set 1-2 trivially
-satisfy for the sentinel; constraint 3 fails so it's not counted).
-Workers always prove against maxN slots; the predicate naturally
-ignores padding.
-
-**Verifier signatures inside the leaf** — the Audit contract emits
-`OutcomePosted(jobId, worker, pass, similarityBps)` with the verifier
-quorum + signatures stored in-contract (`Audit.outcomes[jobId]`).
-Phase 8.3 PR 2 grows that event to also emit a deterministic
-`leafHash = keccak256(abi.encode(jobId, pass, severityBps,
-keccak256(abi.encodePacked(sigs))))` so workers can include it in their
-tree without re-deriving it.
+Tree depth fixed at 20 (1M leaves; well past v1.x scale). maxN fixed
+at 16 per proof. Padding slots set `includeFlag_i = 0`; the circuit
+short-circuits their Merkle check via a Mux so unused slots cost
+nothing in the predicate.
 
 ### Context-binding
 
@@ -289,6 +346,42 @@ stealth identities in a future phase.
 
 PRs 1–3 are independent; 4–6 are sequential and depend on the
 trusted-setup output.
+
+### Rollout addendum (2026-05-19) — Poseidon + accumulator migration
+
+The keccak→Poseidon + self-tree→accumulator revisions above re-shape
+the unbuilt PRs. Completed work (PRs 1, 2, 3, 4a, 6) used keccak +
+the self-tree model; those are NOT wasted — the Go tree code, the
+audit-monitor leaf_hash plumbing, the orchestrator ZK rep-check path,
+and the IReputationVerifier interface are all hash-agnostic. The
+following PRs migrate the hash + authenticity model:
+
+- **PR 4b-1 (this PR)**: Poseidon migration, off-chain only.
+  ADR revision (this section). `p2p/reputation/zk` gains
+  Poseidon leaf hashing + a Poseidon Merkle tree alongside the
+  keccak versions (keccak kept for the v1.2-transitional
+  audit-monitor `leaf_hash` field; Poseidon is the circuit path).
+  go-iden3-crypto/poseidon dependency. Test vectors.
+
+- **PR 4b-2**: Solidity Poseidon library (generated via
+  circomlibjs `poseidonContract`) + the audit accumulator: an
+  incremental Merkle tree maintained by Audit.sol with a
+  `leafAppended` event + `accumulatorRoot()` getter. Audit's
+  outcome attribution moves from worker EOA to `idComm`. UUPS
+  upgrade.
+
+- **PR 4b-3**: The circom circuit (Poseidon + accumulator
+  inclusion + Semaphore nullifier), trusted setup, generated
+  `ReputationVerifier.sol` wrapped to `IReputationVerifier`,
+  Foundry tests with fixture proofs.
+
+- **PR 5** (unchanged): `adamaton-wallet reputation prove` plumbed
+  to the prover.
+
+- **PR 7** (new): Registry identity-commitment migration —
+  `Registry` stores `idComm` per token; workers register their
+  Semaphore identity. Supersedes the per-worker commitmentRoot
+  semantics from the original draft.
 
 ## Threat model
 
