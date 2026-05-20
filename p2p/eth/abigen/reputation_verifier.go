@@ -31,7 +31,7 @@ var (
 
 // ReputationVerifierMetaData contains all meta data concerning the ReputationVerifier contract.
 var ReputationVerifierMetaData = &bind.MetaData{
-	ABI: "[{\"type\":\"function\",\"name\":\"verificationKeyHash\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"verify\",\"inputs\":[{\"name\":\"proof\",\"type\":\"bytes\",\"internalType\":\"bytes\"},{\"name\":\"commitmentRoot\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"minAuditedPasses\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"maxSeverityBps\",\"type\":\"uint16\",\"internalType\":\"uint16\"},{\"name\":\"contextHash\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"ok\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"}]",
+	ABI: "[{\"type\":\"function\",\"name\":\"verificationKeyHash\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"verify\",\"inputs\":[{\"name\":\"proof\",\"type\":\"bytes\",\"internalType\":\"bytes\"},{\"name\":\"accumulatorRoot\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"minAuditedPasses\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"maxSeverityBps\",\"type\":\"uint16\",\"internalType\":\"uint16\"},{\"name\":\"contextHash\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"nullifierHash\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"ok\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"}]",
 }
 
 // ReputationVerifierABI is the input ABI used to generate the binding from.
@@ -211,12 +211,12 @@ func (_ReputationVerifier *ReputationVerifierCallerSession) VerificationKeyHash(
 	return _ReputationVerifier.Contract.VerificationKeyHash(&_ReputationVerifier.CallOpts)
 }
 
-// Verify is a free data retrieval call binding the contract method 0xdcf15bc2.
+// Verify is a free data retrieval call binding the contract method 0xc30724ad.
 //
-// Solidity: function verify(bytes proof, bytes32 commitmentRoot, uint8 minAuditedPasses, uint16 maxSeverityBps, bytes32 contextHash) view returns(bool ok)
-func (_ReputationVerifier *ReputationVerifierCaller) Verify(opts *bind.CallOpts, proof []byte, commitmentRoot [32]byte, minAuditedPasses uint8, maxSeverityBps uint16, contextHash [32]byte) (bool, error) {
+// Solidity: function verify(bytes proof, bytes32 accumulatorRoot, uint8 minAuditedPasses, uint16 maxSeverityBps, bytes32 contextHash, bytes32 nullifierHash) view returns(bool ok)
+func (_ReputationVerifier *ReputationVerifierCaller) Verify(opts *bind.CallOpts, proof []byte, accumulatorRoot [32]byte, minAuditedPasses uint8, maxSeverityBps uint16, contextHash [32]byte, nullifierHash [32]byte) (bool, error) {
 	var out []interface{}
-	err := _ReputationVerifier.contract.Call(opts, &out, "verify", proof, commitmentRoot, minAuditedPasses, maxSeverityBps, contextHash)
+	err := _ReputationVerifier.contract.Call(opts, &out, "verify", proof, accumulatorRoot, minAuditedPasses, maxSeverityBps, contextHash, nullifierHash)
 
 	if err != nil {
 		return *new(bool), err
@@ -228,16 +228,16 @@ func (_ReputationVerifier *ReputationVerifierCaller) Verify(opts *bind.CallOpts,
 
 }
 
-// Verify is a free data retrieval call binding the contract method 0xdcf15bc2.
+// Verify is a free data retrieval call binding the contract method 0xc30724ad.
 //
-// Solidity: function verify(bytes proof, bytes32 commitmentRoot, uint8 minAuditedPasses, uint16 maxSeverityBps, bytes32 contextHash) view returns(bool ok)
-func (_ReputationVerifier *ReputationVerifierSession) Verify(proof []byte, commitmentRoot [32]byte, minAuditedPasses uint8, maxSeverityBps uint16, contextHash [32]byte) (bool, error) {
-	return _ReputationVerifier.Contract.Verify(&_ReputationVerifier.CallOpts, proof, commitmentRoot, minAuditedPasses, maxSeverityBps, contextHash)
+// Solidity: function verify(bytes proof, bytes32 accumulatorRoot, uint8 minAuditedPasses, uint16 maxSeverityBps, bytes32 contextHash, bytes32 nullifierHash) view returns(bool ok)
+func (_ReputationVerifier *ReputationVerifierSession) Verify(proof []byte, accumulatorRoot [32]byte, minAuditedPasses uint8, maxSeverityBps uint16, contextHash [32]byte, nullifierHash [32]byte) (bool, error) {
+	return _ReputationVerifier.Contract.Verify(&_ReputationVerifier.CallOpts, proof, accumulatorRoot, minAuditedPasses, maxSeverityBps, contextHash, nullifierHash)
 }
 
-// Verify is a free data retrieval call binding the contract method 0xdcf15bc2.
+// Verify is a free data retrieval call binding the contract method 0xc30724ad.
 //
-// Solidity: function verify(bytes proof, bytes32 commitmentRoot, uint8 minAuditedPasses, uint16 maxSeverityBps, bytes32 contextHash) view returns(bool ok)
-func (_ReputationVerifier *ReputationVerifierCallerSession) Verify(proof []byte, commitmentRoot [32]byte, minAuditedPasses uint8, maxSeverityBps uint16, contextHash [32]byte) (bool, error) {
-	return _ReputationVerifier.Contract.Verify(&_ReputationVerifier.CallOpts, proof, commitmentRoot, minAuditedPasses, maxSeverityBps, contextHash)
+// Solidity: function verify(bytes proof, bytes32 accumulatorRoot, uint8 minAuditedPasses, uint16 maxSeverityBps, bytes32 contextHash, bytes32 nullifierHash) view returns(bool ok)
+func (_ReputationVerifier *ReputationVerifierCallerSession) Verify(proof []byte, accumulatorRoot [32]byte, minAuditedPasses uint8, maxSeverityBps uint16, contextHash [32]byte, nullifierHash [32]byte) (bool, error) {
+	return _ReputationVerifier.Contract.Verify(&_ReputationVerifier.CallOpts, proof, accumulatorRoot, minAuditedPasses, maxSeverityBps, contextHash, nullifierHash)
 }
