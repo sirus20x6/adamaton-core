@@ -19,6 +19,8 @@ func runReputation(args []string, stdout, stderr io.Writer) int {
 		return runReputationRebuild(args[1:], stdout, stderr)
 	case "publish-root":
 		return runReputationPublishRoot(args[1:], stdout, stderr)
+	case "register-idcomm":
+		return runReputationRegisterIdComm(args[1:], stdout, stderr)
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, reputationUsage)
 		return exitOK
@@ -37,6 +39,8 @@ subcommands:
                  the commitment tree; print the new root
   publish-root   write a freshly-rebuilt root to Registry.
                  setCommitmentRoot on-chain
+  register-idcomm  register your Semaphore identity commitment on
+                 your Registry token (self-service; PR 7)
 
 deferred to PR 5 (after the circom circuit lands):
   prove          generate a Groth16 proof of "I have >=N passing

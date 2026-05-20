@@ -30,18 +30,35 @@ contract Registry is
     mapping(address node => uint256 tokenId) private _tokenOf;
     mapping(uint256 tokenId => bytes32) private _commitmentRoot;
     mapping(uint256 tokenId => bytes) private _stealthMetaAddress;
+    /// @notice Phase 8.3 (PR 7) — Semaphore identity commitment per
+    ///         token, idComm = Poseidon(idSecret, idTrapdoor). Set by
+    ///         the token owner via registerIdComm. The audit
+    ///         accumulator (PR 4b-2c) looks this up to attribute
+    ///         outcome leaves to an opaque commitment instead of the
+    ///         worker EOA. Supersedes the `_commitmentRoot` semantics
+    ///         (which assumed a per-worker self-maintained tree; the
+    ///         revised ADR-003 uses a single chain-side accumulator).
+    ///         `_commitmentRoot` is retained for storage stability +
+    ///         the transitional rebuild/publish-root tooling.
+    mapping(uint256 tokenId => bytes32) private _idComm;
 
-    uint256[44] private _gap;
+    // _gap reduced from 44 -> 43: _idComm consumes one previously
+    // reserved slot. Total reserved layout end is unchanged, so the
+    // deployed proxy's later slots stay put across this upgrade.
+    uint256[43] private _gap;
 
     event IdentityMinted(address indexed node, uint256 indexed tokenId, bytes32 donationProof);
     event IdentityBurned(address indexed node, uint256 indexed tokenId);
     event CommitmentRootUpdated(uint256 indexed tokenId, bytes32 oldRoot, bytes32 newRoot);
     event StealthMetaAddressUpdated(uint256 indexed tokenId);
+    event IdCommRegistered(uint256 indexed tokenId, bytes32 oldIdComm, bytes32 newIdComm);
 
     error Soulbound();
     error AlreadyMinted(address node);
     error NotMinted(address node);
     error TokenDoesNotExist(uint256 tokenId);
+    error NotTokenOwner(address caller, uint256 tokenId);
+    error ZeroIdComm();
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -94,6 +111,7 @@ contract Registry is
         delete _tokenOf[owner];
         delete _commitmentRoot[tokenId];
         delete _stealthMetaAddress[tokenId];
+        delete _idComm[tokenId];
         _burn(tokenId);
         emit IdentityBurned(owner, tokenId);
     }
@@ -128,6 +146,26 @@ contract Registry is
         return _stealthMetaAddress[tokenId];
     }
 
+    /// @notice The Semaphore identity commitment registered for
+    ///         `tokenId`, or bytes32(0) if the owner hasn't registered
+    ///         one yet. Reverts if the token doesn't exist.
+    function idCommOf(uint256 tokenId) external view returns (bytes32) {
+        if (_ownerOf(tokenId) == address(0)) revert TokenDoesNotExist(tokenId);
+        return _idComm[tokenId];
+    }
+
+    /// @notice Convenience lookup by node address — the audit
+    ///         accumulator (PR 4b-2c) calls this to attribute an
+    ///         outcome leaf to the worker's idComm. Reverts NotMinted
+    ///         if the node has no identity token. Returns bytes32(0)
+    ///         if the node minted but never registered an idComm
+    ///         (callers must treat zero as "not yet registered").
+    function idCommOfNode(address node) external view returns (bytes32) {
+        uint256 tokenId = _tokenOf[node];
+        if (tokenId == 0) revert NotMinted(node);
+        return _idComm[tokenId];
+    }
+
     // ──────────────────────────────────────────────────────────────────
     // Reserved metadata setters (no-op semantics in v1.0; storage layout
     // is fixed so v1.1/v1.2 can fill these without an upgrade-unsafe rewrite)
@@ -147,6 +185,25 @@ contract Registry is
         if (_ownerOf(tokenId) == address(0)) revert TokenDoesNotExist(tokenId);
         _stealthMetaAddress[tokenId] = meta;
         emit StealthMetaAddressUpdated(tokenId);
+    }
+
+    /// @notice Register (or rotate) the caller's Semaphore identity
+    ///         commitment on their own identity token. Self-service —
+    ///         NOT METADATA_ROLE-gated — because only the worker knows
+    ///         the (idSecret, idTrapdoor) preimage; no one else can or
+    ///         should set it for them. Rotation is allowed: audit
+    ///         leaves are bound to whatever idComm was current when the
+    ///         outcome was posted (stored on the Audit side), so a
+    ///         later rotation doesn't unbind past leaves — the worker
+    ///         simply keeps the old secret to prove them.
+    /// @param  idComm Poseidon(idSecret, idTrapdoor); must be non-zero.
+    function registerIdComm(bytes32 idComm) external {
+        if (idComm == bytes32(0)) revert ZeroIdComm();
+        uint256 tokenId = _tokenOf[msg.sender];
+        if (tokenId == 0) revert NotMinted(msg.sender);
+        bytes32 old = _idComm[tokenId];
+        _idComm[tokenId] = idComm;
+        emit IdCommRegistered(tokenId, old, idComm);
     }
 
     // ──────────────────────────────────────────────────────────────────
