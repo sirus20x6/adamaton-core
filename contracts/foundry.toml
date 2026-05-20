@@ -21,7 +21,10 @@ extra_output = ["storageLayout"]
 bytecode_hash = "none"
 cbor_metadata = false
 
-fs_permissions = [{ access = "read-write", path = "./abi" }]
+fs_permissions = [
+    {access = "read-write", path = "./abi"},
+    {access = "read", path = "./zk"},
+]
 
 [profile.ci]
 verbosity = 4

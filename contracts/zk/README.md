@@ -5,13 +5,32 @@ The circom source for the Adamaton ZK reputation circuit. See
 
 ## Status
 
-- `reputation.circom` — circuit source. **Skeleton only** as of
-  this PR; the keccak + Merkle gadgets are stubbed with TODOs.
-  Refinement to a compilable circuit is PR 4b.
-- A `MockReputationVerifier.sol` ships alongside the skeleton so
-  the orchestrator integration (PR 6) can be developed + tested
-  against the verifier interface without waiting for the setup
-  ceremony.
+- `reputation.circom` — circuit source. **Skeleton only**; the
+  Merkle + leaf gadgets are stubbed with TODOs. The compilable
+  circuit (Poseidon + accumulator inclusion + Semaphore nullifier,
+  per the 2026-05-19 ADR revision) is PR 4b-3.
+- `poseidon_t3.bin` / `poseidon_t5.bin` — circomlibjs-generated
+  Poseidon EVM bytecode (2-input + 4-input over bn254). Deployed
+  via CREATE; the consuming contract holds the address. Output
+  matches `go-iden3-crypto/poseidon` + the circom circuit
+  bit-for-bit, pinned by `test/PoseidonParity.t.sol` +
+  `p2p/reputation/zk/poseidon_test.go` against the iden3 vector
+  `poseidon([1,2]) = 7853200…459813530`. Regenerate with
+  `gen-poseidon.js` (see below).
+- `gen-poseidon.js` — regenerates the `.bin` artifacts. Run after
+  bumping circomlibjs (the round constants must stay in sync with
+  Go + circom — the parity tests catch a desync).
+- `MockReputationVerifier.sol` (in `../src/`) stands in for the
+  real Groth16 verifier until PR 4b-3 lands.
+
+### Poseidon bytecode regeneration
+
+```sh
+cd contracts/zk
+npm install circomlibjs    # one-time
+node gen-poseidon.js       # rewrites poseidon_t3.bin + poseidon_t5.bin
+cd .. && forge test --match-contract PoseidonParityTest   # confirm parity
+```
 
 ## Build pipeline (operator instructions for PR 4b+)
 
