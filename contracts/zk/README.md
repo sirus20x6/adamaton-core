@@ -13,20 +13,31 @@ The circom source for the Adamaton ZK reputation circuit. See
   ```
   non-linear constraints: 84386
   linear constraints:     95324
+  total constraints:      179710
   public inputs:          5     (accumulatorRoot, minAuditedPasses,
                                  maxSeverityBps, contextHash, nullifierHash)
   private inputs:         706
   wires:                  180001
   ```
 
-  84k non-linear constraints fits pot17 (131k) and pot18 (262k)
-  with headroom — the validation that the keccak→Poseidon switch
-  (PR 4b-1) was necessary: a keccak version would have been ~50M
-  constraints, ~200x over any reasonable ceiling.
+  The keccak→Poseidon switch (PR 4b-1) was necessary: a keccak
+  version would have been ~50M constraints, ~200x over any
+  reasonable ceiling.
 
-  The trusted-setup ceremony + generated `ReputationVerifier.sol`
-  (wrapped to `IReputationVerifier`) + fixture-proof Foundry tests
-  are PR 4b-3b. `zk/build/` (the r1cs/wasm/sym compile outputs) is
+  **Ptau sizing gotcha**: Groth16 setup sizes its FFT domain on
+  the *total* constraint count (179710), not just the non-linear
+  ones — so it needs `2^ceil(log2(179710)) = 2^18` domain points,
+  which requires a Powers-of-Tau of power ≥ 18. pot17 (131072) is
+  too small and `groth16 setup` aborts on it. We generated pot19
+  locally to leave headroom (see "Ceremony provenance" below).
+
+  **Status: DONE (PR 4b-3c).** The trusted-setup ceremony ran,
+  `verification_key.json` is committed here, and the generated
+  verifier (`src/Groth16Verifier.sol`, byte-for-byte as snarkjs
+  emitted it) is wrapped to `IReputationVerifier` by
+  `src/ReputationVerifier.sol`. A real fixture proof is pinned in
+  `test/ReputationVerifier.t.sol` (verifies on-chain + tamper
+  cases rejected). `zk/build/` (r1cs/wasm/sym/zkey/ptau) is
   gitignored — regenerate with the build pipeline below.
 - `poseidon_t3.bin` / `poseidon_t5.bin` — circomlibjs-generated
   Poseidon EVM bytecode (2-input + 4-input over bn254). Deployed
@@ -78,18 +89,24 @@ circom zk/reputation.circom --r1cs --wasm --sym -o zk/build \
 Trusted setup (Groth16):
 
 ```sh
-# 1. Powers of Tau — download the largest power-of-2 ≥ #constraints
-#    from the existing Hermez ceremony (no per-circuit ceremony
-#    needed for Phase 1):
-wget https://hermez.s3-eu-west-1.amazonaws.com/powersOfTau28_hez_final_18.ptau \
-  -O zk/build/pot18.ptau
+# 1. Powers of Tau (phase 1). Power MUST be ≥ 18 for this circuit
+#    (179710 total constraints → 2^18 domain). Either download the
+#    Hermez pot18 ptau, or generate locally at pot19 for headroom:
+snarkjs powersoftau new bn128 19 zk/build/pot19_0000.ptau
+echo "entropy" | snarkjs powersoftau contribute \
+  zk/build/pot19_0000.ptau zk/build/pot19_0001.ptau --name="c1"
+snarkjs powersoftau beacon \
+  zk/build/pot19_0001.ptau zk/build/pot19_beacon.ptau \
+  0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20 10 -n="final beacon"
+snarkjs powersoftau prepare phase2 \
+  zk/build/pot19_beacon.ptau zk/build/pot19_final.ptau
 
 # 2. Phase 2 (per-circuit). REQUIRES at least one independent
 #    contributor; ideally ≥3. Each contributor introduces
 #    randomness that's destroyed afterward.
 snarkjs groth16 setup \
   zk/build/reputation.r1cs \
-  zk/build/pot18.ptau \
+  zk/build/pot19_final.ptau \
   zk/build/reputation_0000.zkey
 
 snarkjs zkey contribute \
@@ -118,6 +135,19 @@ The generated `src/ReputationVerifier.sol` is wrapped (rename +
 implement `IReputationVerifier.sol`) in PR 4b. The verification
 key's hash is exposed via `verificationKeyHash()` so consumers
 can detect verifier swaps.
+
+## Ceremony provenance (committed `verification_key.json`)
+
+The committed key is from a **testnet-grade** ceremony: a locally
+generated pot19 Powers-of-Tau, a single zkey contribution, and the
+public final beacon. This is sound enough for Sepolia / testing but
+is **NOT production-grade** — the single contributor means soundness
+rests on that one party having destroyed their toxic waste. Before
+mainnet, re-run phase 2 with ≥3 independent contributors, re-export
+the key + verifier, and swap the deployed verifier address atomically
+with the orchestrator's `verificationKeyHash` pin. The fixture proof
+in `test/ReputationVerifier.t.sol` is regenerated against the new key
+at that point.
 
 ## Threat model considerations
 
