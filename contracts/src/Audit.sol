@@ -7,6 +7,7 @@ import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Ini
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {IAudit} from "./interfaces/IAudit.sol";
+import {IPoseidonT3, IPoseidonT5} from "./interfaces/IPoseidon.sol";
 
 // ──────────────────────────────────────────────────────────────────────
 // Minimal cross-contract interfaces — only the calls Audit.finalize makes.
@@ -27,6 +28,10 @@ interface IFederationMin {
     function onAuditOutcome(bytes32 jobId, address worker, bool pass, int16 severityBps) external;
 
     function repayCredit(address creditor, address debtor, uint256 weiAmount) external;
+}
+
+interface IRegistryMin {
+    function idCommOfNode(address node) external view returns (bytes32);
 }
 
 /// @title Audit — verifier-quorum outcome posting + 24h dispute window.
@@ -81,11 +86,32 @@ contract Audit is Initializable, UUPSUpgradeable, AccessControlUpgradeable, IAud
     address public federation;
     uint16 public defaultPoolTaxBps;
 
-    // Reserve 50 slots total. Used so far: outcomes, finalized, challenged
-    // (3 mappings = 3 slots), verifierQuorum + ledger packed possibly with
-    // federation/defaultPoolTaxBps. Reserve 43 trailing slots to keep the
-    // layout stable across v1.x.
-    uint256[43] private _gap;
+    // ── Phase 8.3 (PR 4b-2c) — audit accumulator ──────────────────────
+    // Append-only Poseidon Merkle tree of every outcome leaf, mirroring
+    // IncrementalMerkleTree.sol + p2p/reputation/zk.PoseidonTree (same
+    // depth, zero-ladder, and pair-hash order, asserted by
+    // test/AuditAccumulator*.t.sol). Workers prove inclusion here via the
+    // ZK reputation circuit. These 7 slots are carved from the former
+    // _gap[43] (now [36]); the proxy's trailing reserved slots are
+    // unmoved, so the upgrade is storage-safe. All accumulator state is
+    // dormant until initializeAccumulator (reinitializer v2) runs.
+    uint256 public constant ACC_TREE_DEPTH = 20;
+    /// @dev bn254 scalar field order — Poseidon inputs are reduced mod
+    ///      this so the on-chain leaf matches the Go + circom field
+    ///      arithmetic (which also reduce). Matches
+    ///      p2p/reputation/zk.reduceField.
+    uint256 internal constant BN254_ORDER =
+        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+
+    address public registry; // idComm attribution source (PR 7)
+    IPoseidonT3 public accPoseidonT3; // 2-input node hash
+    IPoseidonT5 public accPoseidonT5; // 4-input leaf hash
+    uint256 public accNextLeafIndex;
+    uint256 public accRoot;
+    mapping(uint256 level => uint256) public accFilledSubtrees;
+    mapping(uint256 level => uint256) public accZeros;
+
+    uint256[36] private _gap;
 
     event OutcomePosted(
         bytes32 indexed jobId,
@@ -100,6 +126,18 @@ contract Audit is Initializable, UUPSUpgradeable, AccessControlUpgradeable, IAud
     event LedgerUpdated(address indexed oldLedger, address indexed newLedger);
     event FederationUpdated(address indexed oldFed, address indexed newFed);
     event VerifierQuorumUpdated(uint8 oldQuorum, uint8 newQuorum);
+    event AccumulatorInitialized(
+        address registry, address poseidonT3, address poseidonT5, uint256 initialRoot
+    );
+    /// @notice Emitted when an outcome leaf is appended to the audit
+    ///         accumulator. `leaf` is the Poseidon(jobId, idComm, pass,
+    ///         severityBps) value; workers reconstruct the tree + their
+    ///         Merkle paths from the (index, leaf) stream. idComm is
+    ///         deliberately NOT emitted — leaves stay unlinkable to a
+    ///         worker EOA, per ADR-003.
+    event AccumulatorLeafAppended(
+        uint256 indexed index, uint256 leaf, uint256 newRoot, bytes32 indexed jobId
+    );
 
     error ArrayLengthMismatch();
     error BelowQuorum(uint256 supplied, uint256 required);
@@ -115,6 +153,7 @@ contract Audit is Initializable, UUPSUpgradeable, AccessControlUpgradeable, IAud
     error WindowOpen(bytes32 jobId);
     error ZeroAddress();
     error ZeroQuorum();
+    error AccumulatorFull();
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -144,6 +183,48 @@ contract Audit is Initializable, UUPSUpgradeable, AccessControlUpgradeable, IAud
         ledger = ledger_;
         federation = federation_;
         verifierQuorum = quorum;
+    }
+
+    /// @notice Phase 8.3 (PR 4b-2c) accumulator bring-up. Run once as a
+    ///         reinitializer — either via upgradeToAndCall on the live
+    ///         proxy, or right after initialize for a fresh deploy. Wires
+    ///         the Registry (idComm attribution) + the two Poseidon hash
+    ///         contracts and seeds the empty-tree zero ladder so the
+    ///         first leaf inserts against the correct empty subtrees.
+    /// @param registry_   Registry proxy — postOutcome looks up the
+    ///                    worker's idComm via idCommOfNode.
+    /// @param poseidonT3_ Deployed 2-input Poseidon (node hash).
+    /// @param poseidonT5_ Deployed 4-input Poseidon (leaf hash).
+    function initializeAccumulator(
+        address registry_,
+        IPoseidonT3 poseidonT3_,
+        IPoseidonT5 poseidonT5_
+    ) external onlyRole(UPGRADER_ROLE) reinitializer(2) {
+        if (
+            registry_ == address(0) || address(poseidonT3_) == address(0)
+                || address(poseidonT5_) == address(0)
+        ) revert ZeroAddress();
+
+        registry = registry_;
+        accPoseidonT3 = poseidonT3_;
+        accPoseidonT5 = poseidonT5_;
+
+        // Zero ladder: accZeros[0] = 0 (empty-leaf sentinel); each level
+        // up is Poseidon(prev, prev). Identical to IncrementalMerkleTree's
+        // constructor + the Go PoseidonTree empty ladder.
+        uint256 cur = 0;
+        accZeros[0] = 0;
+        accFilledSubtrees[0] = 0;
+        for (uint256 i = 1; i < ACC_TREE_DEPTH; i++) {
+            cur = poseidonT3_.poseidon([cur, cur]);
+            accZeros[i] = cur;
+            accFilledSubtrees[i] = cur;
+        }
+        accRoot = poseidonT3_.poseidon([cur, cur]);
+
+        emit AccumulatorInitialized(
+            registry_, address(poseidonT3_), address(poseidonT5_), accRoot
+        );
     }
 
     // ──────────────────────────────────────────────────────────────────
@@ -193,6 +274,87 @@ contract Audit is Initializable, UUPSUpgradeable, AccessControlUpgradeable, IAud
         // both the storage write and the event emission since they
         // share all of the same locals.
         _writeOutcomeAndEmit(jobId, worker, similarityBps, pass, severityBps, sigs);
+        _appendAccumulatorLeaf(jobId, worker, pass, severityBps);
+    }
+
+    // ──────────────────────────────────────────────────────────────────
+    // Audit accumulator (Phase 8.3 PR 4b-2c)
+    // ──────────────────────────────────────────────────────────────────
+
+    /// @notice Current root of the audit accumulator. bytes32(0)-ish
+    ///         empty-tree root before the first leaf; the worker's ZK
+    ///         proof opens against this exact value.
+    function accumulatorRoot() external view returns (bytes32) {
+        return bytes32(accRoot);
+    }
+
+    /// @dev Compute the worker's Poseidon outcome leaf and append it to
+    ///      the accumulator. No-op when the accumulator is dormant (pre
+    ///      v2-upgrade) or the worker has not registered an idComm — so
+    ///      posting never reverts on the accumulator path. Failing
+    ///      outcomes (pass=false) are still appended; the circuit simply
+    ///      can't include them (it requires pass==1), but the on-chain
+    ///      tree must match the leaf stream the worker reconstructs.
+    function _appendAccumulatorLeaf(bytes32 jobId, address worker, bool pass, int16 severityBps)
+        internal
+    {
+        if (address(accPoseidonT5) == address(0) || registry == address(0)) return;
+        bytes32 idComm = _idCommOrZero(worker);
+        if (idComm == bytes32(0)) return;
+
+        // Clamp severity into the circuit's [0, 10000] leaf domain
+        // (matches p2p/reputation/zk.PoseidonLeaf's uint16 severity;
+        // negative severities are not part of a passing-audit leaf).
+        uint256 sevField;
+        if (severityBps > 0) {
+            sevField = severityBps >= int16(10_000) ? 10_000 : uint256(uint16(severityBps));
+        }
+
+        uint256 leaf = accPoseidonT5.poseidon(
+            [uint256(jobId) % BN254_ORDER, uint256(idComm) % BN254_ORDER, pass ? 1 : 0, sevField]
+        );
+        _accInsert(jobId, leaf);
+    }
+
+    /// @dev Registry.idCommOfNode reverts NotMinted for a worker without
+    ///      an identity token; swallow that into a zero return so an
+    ///      un-registered worker's outcome still posts (just without an
+    ///      accumulator leaf).
+    function _idCommOrZero(address worker) internal view returns (bytes32) {
+        try IRegistryMin(registry).idCommOfNode(worker) returns (bytes32 c) {
+            return c;
+        } catch {
+            return bytes32(0);
+        }
+    }
+
+    /// @dev Tornado-style incremental insert — identical algorithm to
+    ///      IncrementalMerkleTree._insert, operating on the appended
+    ///      accumulator storage. O(depth) Poseidon hashes.
+    function _accInsert(bytes32 jobId, uint256 leaf) internal {
+        uint256 index = accNextLeafIndex;
+        if (index >= (uint256(1) << ACC_TREE_DEPTH)) revert AccumulatorFull();
+
+        uint256 currentIndex = index;
+        uint256 currentHash = leaf;
+        uint256 left;
+        uint256 right;
+        for (uint256 i = 0; i < ACC_TREE_DEPTH; i++) {
+            if (currentIndex % 2 == 0) {
+                left = currentHash;
+                right = accZeros[i];
+                accFilledSubtrees[i] = currentHash;
+            } else {
+                left = accFilledSubtrees[i];
+                right = currentHash;
+            }
+            currentHash = accPoseidonT3.poseidon([left, right]);
+            currentIndex /= 2;
+        }
+
+        accRoot = currentHash;
+        accNextLeafIndex = index + 1;
+        emit AccumulatorLeafAppended(index, leaf, currentHash, jobId);
     }
 
     /// @dev Write a freshly-validated outcome into storage and emit

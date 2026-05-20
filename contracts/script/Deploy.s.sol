@@ -8,6 +8,7 @@ import {Registry} from "../src/Registry.sol";
 import {Ledger} from "../src/Ledger.sol";
 import {Federation} from "../src/Federation.sol";
 import {Audit} from "../src/Audit.sol";
+import {IPoseidonT3, IPoseidonT5} from "../src/interfaces/IPoseidon.sol";
 
 /// @title Deploy — parametric UUPS deployment for the four v1.0 contracts.
 /// @notice Deploys Registry, Ledger, Federation, Audit behind ERC1967 proxies
@@ -97,6 +98,17 @@ contract Deploy is Script {
         );
         d.audit = address(auditProxy);
 
+        // 4b. Phase 8.3 audit accumulator: deploy the circomlibjs Poseidon
+        //     hashes (2-input node + 4-input leaf) and wire them into
+        //     Audit via the reinitializer. The broadcaster holds
+        //     UPGRADER_ROLE (== safe on the supported deploy paths), so
+        //     this runs in the same broadcast block as the role grants.
+        address poseidonT3 = _deployPoseidon("zk/poseidon_t3.bin");
+        address poseidonT5 = _deployPoseidon("zk/poseidon_t5.bin");
+        Audit(d.audit).initializeAccumulator(
+            d.registry, IPoseidonT3(poseidonT3), IPoseidonT5(poseidonT5)
+        );
+
         // 5. Registry.FEDERATION_ROLE → federation proxy (mint/burn path).
         Registry(d.registry).grantRole(Registry(d.registry).FEDERATION_ROLE(), d.federation);
 
@@ -135,6 +147,17 @@ contract Deploy is Script {
         console2.log("  LEDGER_ADDRESS=    ", d.ledger);
         console2.log("  FEDERATION_ADDRESS=", d.federation);
         console2.log("  AUDIT_ADDRESS=     ", d.audit);
+    }
+
+    /// @dev Deploy a contract from raw creation bytecode (circomlibjs
+    ///      Poseidon). The .bin is 0x-prefixed creation code, so a plain
+    ///      CREATE deploys it. Reads via fs_permissions ./zk.
+    function _deployPoseidon(string memory path) internal returns (address deployed) {
+        bytes memory code = vm.parseBytes(vm.readFile(path));
+        assembly {
+            deployed := create(0, add(code, 0x20), mload(code))
+        }
+        require(deployed != address(0), "Deploy: Poseidon CREATE failed");
     }
 
     function _readConfig() internal view returns (Addrs memory cfg) {

@@ -31,7 +31,7 @@ var (
 
 // AuditMetaData contains all meta data concerning the Audit contract.
 var AuditMetaData = &bind.MetaData{
-	ABI: "[{\"type\":\"constructor\",\"inputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"DEFAULT_ADMIN_ROLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"DISPUTE_WINDOW\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"UPGRADER_ROLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"UPGRADE_INTERFACE_VERSION\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"string\",\"internalType\":\"string\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"VERIFIER_ROLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"challengeOutcome\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"\",\"type\":\"bytes\",\"internalType\":\"bytes\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"challenged\",\"inputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"defaultPoolTaxBps\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint16\",\"internalType\":\"uint16\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"federation\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"finalize\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"finalized\",\"inputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"getRoleAdmin\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"grantRole\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"hasRole\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"initialize\",\"inputs\":[{\"name\":\"safe\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"ledger_\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"federation_\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"quorum\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"ledger\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"outcomes\",\"inputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"worker\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"similarityBps\",\"type\":\"uint16\",\"internalType\":\"uint16\"},{\"name\":\"pass\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"severityBps\",\"type\":\"int16\",\"internalType\":\"int16\"},{\"name\":\"postedAt\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"finalizesAt\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"leafHash\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"postOutcome\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"worker\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"similarityBps\",\"type\":\"uint16\",\"internalType\":\"uint16\"},{\"name\":\"pass\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"severityBps\",\"type\":\"int16\",\"internalType\":\"int16\"},{\"name\":\"verifiers\",\"type\":\"address[]\",\"internalType\":\"address[]\"},{\"name\":\"sigs\",\"type\":\"bytes[]\",\"internalType\":\"bytes[]\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"proxiableUUID\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"renounceRole\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"callerConfirmation\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"revokeRole\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"supportsInterface\",\"inputs\":[{\"name\":\"interfaceId\",\"type\":\"bytes4\",\"internalType\":\"bytes4\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"updateFederation\",\"inputs\":[{\"name\":\"newFed\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"updateLedger\",\"inputs\":[{\"name\":\"newLedger\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"updateVerifierQuorum\",\"inputs\":[{\"name\":\"newQuorum\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"upgradeToAndCall\",\"inputs\":[{\"name\":\"newImplementation\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"data\",\"type\":\"bytes\",\"internalType\":\"bytes\"}],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"verifierQuorum\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"event\",\"name\":\"FederationUpdated\",\"inputs\":[{\"name\":\"oldFed\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"newFed\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"Initialized\",\"inputs\":[{\"name\":\"version\",\"type\":\"uint64\",\"indexed\":false,\"internalType\":\"uint64\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"LedgerUpdated\",\"inputs\":[{\"name\":\"oldLedger\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"newLedger\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"OutcomeChallenged\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"challenger\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"OutcomeFinalized\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"OutcomeFinalizedChallenged\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"OutcomePosted\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"worker\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"pass\",\"type\":\"bool\",\"indexed\":false,\"internalType\":\"bool\"},{\"name\":\"similarityBps\",\"type\":\"uint16\",\"indexed\":false,\"internalType\":\"uint16\"},{\"name\":\"leafHash\",\"type\":\"bytes32\",\"indexed\":false,\"internalType\":\"bytes32\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"RoleAdminChanged\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"previousAdminRole\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"newAdminRole\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"RoleGranted\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"sender\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"RoleRevoked\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"sender\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"Upgraded\",\"inputs\":[{\"name\":\"implementation\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"VerifierQuorumUpdated\",\"inputs\":[{\"name\":\"oldQuorum\",\"type\":\"uint8\",\"indexed\":false,\"internalType\":\"uint8\"},{\"name\":\"newQuorum\",\"type\":\"uint8\",\"indexed\":false,\"internalType\":\"uint8\"}],\"anonymous\":false},{\"type\":\"error\",\"name\":\"AccessControlBadConfirmation\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"AccessControlUnauthorizedAccount\",\"inputs\":[{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"neededRole\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"AddressEmptyCode\",\"inputs\":[{\"name\":\"target\",\"type\":\"address\",\"internalType\":\"address\"}]},{\"type\":\"error\",\"name\":\"AlreadyFinalized\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"AlreadyPosted\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"ArrayLengthMismatch\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"BelowQuorum\",\"inputs\":[{\"name\":\"supplied\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"required\",\"type\":\"uint256\",\"internalType\":\"uint256\"}]},{\"type\":\"error\",\"name\":\"DuplicateVerifier\",\"inputs\":[{\"name\":\"verifier\",\"type\":\"address\",\"internalType\":\"address\"}]},{\"type\":\"error\",\"name\":\"ECDSAInvalidSignature\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"ECDSAInvalidSignatureLength\",\"inputs\":[{\"name\":\"length\",\"type\":\"uint256\",\"internalType\":\"uint256\"}]},{\"type\":\"error\",\"name\":\"ECDSAInvalidSignatureS\",\"inputs\":[{\"name\":\"s\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"ERC1967InvalidImplementation\",\"inputs\":[{\"name\":\"implementation\",\"type\":\"address\",\"internalType\":\"address\"}]},{\"type\":\"error\",\"name\":\"ERC1967NonPayable\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"FailedCall\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"InvalidInitialization\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"NotInitializing\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"SeverityOutOfRange\",\"inputs\":[{\"name\":\"supplied\",\"type\":\"int16\",\"internalType\":\"int16\"}]},{\"type\":\"error\",\"name\":\"SignerMismatch\",\"inputs\":[{\"name\":\"expected\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"recovered\",\"type\":\"address\",\"internalType\":\"address\"}]},{\"type\":\"error\",\"name\":\"SimilarityOutOfRange\",\"inputs\":[{\"name\":\"supplied\",\"type\":\"uint16\",\"internalType\":\"uint16\"}]},{\"type\":\"error\",\"name\":\"UUPSUnauthorizedCallContext\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"UUPSUnsupportedProxiableUUID\",\"inputs\":[{\"name\":\"slot\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"UnknownJob\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"VerifierMissingRole\",\"inputs\":[{\"name\":\"verifier\",\"type\":\"address\",\"internalType\":\"address\"}]},{\"type\":\"error\",\"name\":\"WindowClosed\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"WindowOpen\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"ZeroAddress\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"ZeroQuorum\",\"inputs\":[]}]",
+	ABI: "[{\"type\":\"constructor\",\"inputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"ACC_TREE_DEPTH\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"DEFAULT_ADMIN_ROLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"DISPUTE_WINDOW\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"UPGRADER_ROLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"UPGRADE_INTERFACE_VERSION\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"string\",\"internalType\":\"string\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"VERIFIER_ROLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"accFilledSubtrees\",\"inputs\":[{\"name\":\"level\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"accNextLeafIndex\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"accPoseidonT3\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"contractIPoseidonT3\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"accPoseidonT5\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"contractIPoseidonT5\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"accRoot\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"accZeros\",\"inputs\":[{\"name\":\"level\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"accumulatorRoot\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"challengeOutcome\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"\",\"type\":\"bytes\",\"internalType\":\"bytes\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"challenged\",\"inputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"defaultPoolTaxBps\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint16\",\"internalType\":\"uint16\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"federation\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"finalize\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"finalized\",\"inputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"getRoleAdmin\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"grantRole\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"hasRole\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"initialize\",\"inputs\":[{\"name\":\"safe\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"ledger_\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"federation_\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"quorum\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"initializeAccumulator\",\"inputs\":[{\"name\":\"registry_\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"poseidonT3_\",\"type\":\"address\",\"internalType\":\"contractIPoseidonT3\"},{\"name\":\"poseidonT5_\",\"type\":\"address\",\"internalType\":\"contractIPoseidonT5\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"ledger\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"outcomes\",\"inputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"worker\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"similarityBps\",\"type\":\"uint16\",\"internalType\":\"uint16\"},{\"name\":\"pass\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"severityBps\",\"type\":\"int16\",\"internalType\":\"int16\"},{\"name\":\"postedAt\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"finalizesAt\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"leafHash\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"postOutcome\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"worker\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"similarityBps\",\"type\":\"uint16\",\"internalType\":\"uint16\"},{\"name\":\"pass\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"severityBps\",\"type\":\"int16\",\"internalType\":\"int16\"},{\"name\":\"verifiers\",\"type\":\"address[]\",\"internalType\":\"address[]\"},{\"name\":\"sigs\",\"type\":\"bytes[]\",\"internalType\":\"bytes[]\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"proxiableUUID\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"registry\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"renounceRole\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"callerConfirmation\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"revokeRole\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"supportsInterface\",\"inputs\":[{\"name\":\"interfaceId\",\"type\":\"bytes4\",\"internalType\":\"bytes4\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"updateFederation\",\"inputs\":[{\"name\":\"newFed\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"updateLedger\",\"inputs\":[{\"name\":\"newLedger\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"updateVerifierQuorum\",\"inputs\":[{\"name\":\"newQuorum\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"upgradeToAndCall\",\"inputs\":[{\"name\":\"newImplementation\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"data\",\"type\":\"bytes\",\"internalType\":\"bytes\"}],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"verifierQuorum\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"event\",\"name\":\"AccumulatorInitialized\",\"inputs\":[{\"name\":\"registry\",\"type\":\"address\",\"indexed\":false,\"internalType\":\"address\"},{\"name\":\"poseidonT3\",\"type\":\"address\",\"indexed\":false,\"internalType\":\"address\"},{\"name\":\"poseidonT5\",\"type\":\"address\",\"indexed\":false,\"internalType\":\"address\"},{\"name\":\"initialRoot\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"AccumulatorLeafAppended\",\"inputs\":[{\"name\":\"index\",\"type\":\"uint256\",\"indexed\":true,\"internalType\":\"uint256\"},{\"name\":\"leaf\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"},{\"name\":\"newRoot\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"},{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"FederationUpdated\",\"inputs\":[{\"name\":\"oldFed\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"newFed\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"Initialized\",\"inputs\":[{\"name\":\"version\",\"type\":\"uint64\",\"indexed\":false,\"internalType\":\"uint64\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"LedgerUpdated\",\"inputs\":[{\"name\":\"oldLedger\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"newLedger\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"OutcomeChallenged\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"challenger\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"OutcomeFinalized\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"OutcomeFinalizedChallenged\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"OutcomePosted\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"worker\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"pass\",\"type\":\"bool\",\"indexed\":false,\"internalType\":\"bool\"},{\"name\":\"similarityBps\",\"type\":\"uint16\",\"indexed\":false,\"internalType\":\"uint16\"},{\"name\":\"leafHash\",\"type\":\"bytes32\",\"indexed\":false,\"internalType\":\"bytes32\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"RoleAdminChanged\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"previousAdminRole\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"newAdminRole\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"RoleGranted\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"sender\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"RoleRevoked\",\"inputs\":[{\"name\":\"role\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"account\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"sender\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"Upgraded\",\"inputs\":[{\"name\":\"implementation\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"VerifierQuorumUpdated\",\"inputs\":[{\"name\":\"oldQuorum\",\"type\":\"uint8\",\"indexed\":false,\"internalType\":\"uint8\"},{\"name\":\"newQuorum\",\"type\":\"uint8\",\"indexed\":false,\"internalType\":\"uint8\"}],\"anonymous\":false},{\"type\":\"error\",\"name\":\"AccessControlBadConfirmation\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"AccessControlUnauthorizedAccount\",\"inputs\":[{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"neededRole\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"AccumulatorFull\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"AddressEmptyCode\",\"inputs\":[{\"name\":\"target\",\"type\":\"address\",\"internalType\":\"address\"}]},{\"type\":\"error\",\"name\":\"AlreadyFinalized\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"AlreadyPosted\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"ArrayLengthMismatch\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"BelowQuorum\",\"inputs\":[{\"name\":\"supplied\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"required\",\"type\":\"uint256\",\"internalType\":\"uint256\"}]},{\"type\":\"error\",\"name\":\"DuplicateVerifier\",\"inputs\":[{\"name\":\"verifier\",\"type\":\"address\",\"internalType\":\"address\"}]},{\"type\":\"error\",\"name\":\"ECDSAInvalidSignature\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"ECDSAInvalidSignatureLength\",\"inputs\":[{\"name\":\"length\",\"type\":\"uint256\",\"internalType\":\"uint256\"}]},{\"type\":\"error\",\"name\":\"ECDSAInvalidSignatureS\",\"inputs\":[{\"name\":\"s\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"ERC1967InvalidImplementation\",\"inputs\":[{\"name\":\"implementation\",\"type\":\"address\",\"internalType\":\"address\"}]},{\"type\":\"error\",\"name\":\"ERC1967NonPayable\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"FailedCall\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"InvalidInitialization\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"NotInitializing\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"SeverityOutOfRange\",\"inputs\":[{\"name\":\"supplied\",\"type\":\"int16\",\"internalType\":\"int16\"}]},{\"type\":\"error\",\"name\":\"SignerMismatch\",\"inputs\":[{\"name\":\"expected\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"recovered\",\"type\":\"address\",\"internalType\":\"address\"}]},{\"type\":\"error\",\"name\":\"SimilarityOutOfRange\",\"inputs\":[{\"name\":\"supplied\",\"type\":\"uint16\",\"internalType\":\"uint16\"}]},{\"type\":\"error\",\"name\":\"UUPSUnauthorizedCallContext\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"UUPSUnsupportedProxiableUUID\",\"inputs\":[{\"name\":\"slot\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"UnknownJob\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"VerifierMissingRole\",\"inputs\":[{\"name\":\"verifier\",\"type\":\"address\",\"internalType\":\"address\"}]},{\"type\":\"error\",\"name\":\"WindowClosed\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"WindowOpen\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]},{\"type\":\"error\",\"name\":\"ZeroAddress\",\"inputs\":[]},{\"type\":\"error\",\"name\":\"ZeroQuorum\",\"inputs\":[]}]",
 }
 
 // AuditABI is the input ABI used to generate the binding from.
@@ -178,6 +178,37 @@ func (_Audit *AuditTransactorRaw) Transfer(opts *bind.TransactOpts) (*types.Tran
 // Transact invokes the (paid) contract method with params as input values.
 func (_Audit *AuditTransactorRaw) Transact(opts *bind.TransactOpts, method string, params ...interface{}) (*types.Transaction, error) {
 	return _Audit.Contract.contract.Transact(opts, method, params...)
+}
+
+// ACCTREEDEPTH is a free data retrieval call binding the contract method 0x6fca263f.
+//
+// Solidity: function ACC_TREE_DEPTH() view returns(uint256)
+func (_Audit *AuditCaller) ACCTREEDEPTH(opts *bind.CallOpts) (*big.Int, error) {
+	var out []interface{}
+	err := _Audit.contract.Call(opts, &out, "ACC_TREE_DEPTH")
+
+	if err != nil {
+		return *new(*big.Int), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
+
+	return out0, err
+
+}
+
+// ACCTREEDEPTH is a free data retrieval call binding the contract method 0x6fca263f.
+//
+// Solidity: function ACC_TREE_DEPTH() view returns(uint256)
+func (_Audit *AuditSession) ACCTREEDEPTH() (*big.Int, error) {
+	return _Audit.Contract.ACCTREEDEPTH(&_Audit.CallOpts)
+}
+
+// ACCTREEDEPTH is a free data retrieval call binding the contract method 0x6fca263f.
+//
+// Solidity: function ACC_TREE_DEPTH() view returns(uint256)
+func (_Audit *AuditCallerSession) ACCTREEDEPTH() (*big.Int, error) {
+	return _Audit.Contract.ACCTREEDEPTH(&_Audit.CallOpts)
 }
 
 // DEFAULTADMINROLE is a free data retrieval call binding the contract method 0xa217fddf.
@@ -333,6 +364,223 @@ func (_Audit *AuditSession) VERIFIERROLE() ([32]byte, error) {
 // Solidity: function VERIFIER_ROLE() view returns(bytes32)
 func (_Audit *AuditCallerSession) VERIFIERROLE() ([32]byte, error) {
 	return _Audit.Contract.VERIFIERROLE(&_Audit.CallOpts)
+}
+
+// AccFilledSubtrees is a free data retrieval call binding the contract method 0x0486c7cd.
+//
+// Solidity: function accFilledSubtrees(uint256 level) view returns(uint256)
+func (_Audit *AuditCaller) AccFilledSubtrees(opts *bind.CallOpts, level *big.Int) (*big.Int, error) {
+	var out []interface{}
+	err := _Audit.contract.Call(opts, &out, "accFilledSubtrees", level)
+
+	if err != nil {
+		return *new(*big.Int), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
+
+	return out0, err
+
+}
+
+// AccFilledSubtrees is a free data retrieval call binding the contract method 0x0486c7cd.
+//
+// Solidity: function accFilledSubtrees(uint256 level) view returns(uint256)
+func (_Audit *AuditSession) AccFilledSubtrees(level *big.Int) (*big.Int, error) {
+	return _Audit.Contract.AccFilledSubtrees(&_Audit.CallOpts, level)
+}
+
+// AccFilledSubtrees is a free data retrieval call binding the contract method 0x0486c7cd.
+//
+// Solidity: function accFilledSubtrees(uint256 level) view returns(uint256)
+func (_Audit *AuditCallerSession) AccFilledSubtrees(level *big.Int) (*big.Int, error) {
+	return _Audit.Contract.AccFilledSubtrees(&_Audit.CallOpts, level)
+}
+
+// AccNextLeafIndex is a free data retrieval call binding the contract method 0x33d37c75.
+//
+// Solidity: function accNextLeafIndex() view returns(uint256)
+func (_Audit *AuditCaller) AccNextLeafIndex(opts *bind.CallOpts) (*big.Int, error) {
+	var out []interface{}
+	err := _Audit.contract.Call(opts, &out, "accNextLeafIndex")
+
+	if err != nil {
+		return *new(*big.Int), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
+
+	return out0, err
+
+}
+
+// AccNextLeafIndex is a free data retrieval call binding the contract method 0x33d37c75.
+//
+// Solidity: function accNextLeafIndex() view returns(uint256)
+func (_Audit *AuditSession) AccNextLeafIndex() (*big.Int, error) {
+	return _Audit.Contract.AccNextLeafIndex(&_Audit.CallOpts)
+}
+
+// AccNextLeafIndex is a free data retrieval call binding the contract method 0x33d37c75.
+//
+// Solidity: function accNextLeafIndex() view returns(uint256)
+func (_Audit *AuditCallerSession) AccNextLeafIndex() (*big.Int, error) {
+	return _Audit.Contract.AccNextLeafIndex(&_Audit.CallOpts)
+}
+
+// AccPoseidonT3 is a free data retrieval call binding the contract method 0xe2eafbf8.
+//
+// Solidity: function accPoseidonT3() view returns(address)
+func (_Audit *AuditCaller) AccPoseidonT3(opts *bind.CallOpts) (common.Address, error) {
+	var out []interface{}
+	err := _Audit.contract.Call(opts, &out, "accPoseidonT3")
+
+	if err != nil {
+		return *new(common.Address), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(common.Address)).(*common.Address)
+
+	return out0, err
+
+}
+
+// AccPoseidonT3 is a free data retrieval call binding the contract method 0xe2eafbf8.
+//
+// Solidity: function accPoseidonT3() view returns(address)
+func (_Audit *AuditSession) AccPoseidonT3() (common.Address, error) {
+	return _Audit.Contract.AccPoseidonT3(&_Audit.CallOpts)
+}
+
+// AccPoseidonT3 is a free data retrieval call binding the contract method 0xe2eafbf8.
+//
+// Solidity: function accPoseidonT3() view returns(address)
+func (_Audit *AuditCallerSession) AccPoseidonT3() (common.Address, error) {
+	return _Audit.Contract.AccPoseidonT3(&_Audit.CallOpts)
+}
+
+// AccPoseidonT5 is a free data retrieval call binding the contract method 0xadcaf110.
+//
+// Solidity: function accPoseidonT5() view returns(address)
+func (_Audit *AuditCaller) AccPoseidonT5(opts *bind.CallOpts) (common.Address, error) {
+	var out []interface{}
+	err := _Audit.contract.Call(opts, &out, "accPoseidonT5")
+
+	if err != nil {
+		return *new(common.Address), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(common.Address)).(*common.Address)
+
+	return out0, err
+
+}
+
+// AccPoseidonT5 is a free data retrieval call binding the contract method 0xadcaf110.
+//
+// Solidity: function accPoseidonT5() view returns(address)
+func (_Audit *AuditSession) AccPoseidonT5() (common.Address, error) {
+	return _Audit.Contract.AccPoseidonT5(&_Audit.CallOpts)
+}
+
+// AccPoseidonT5 is a free data retrieval call binding the contract method 0xadcaf110.
+//
+// Solidity: function accPoseidonT5() view returns(address)
+func (_Audit *AuditCallerSession) AccPoseidonT5() (common.Address, error) {
+	return _Audit.Contract.AccPoseidonT5(&_Audit.CallOpts)
+}
+
+// AccRoot is a free data retrieval call binding the contract method 0x49722391.
+//
+// Solidity: function accRoot() view returns(uint256)
+func (_Audit *AuditCaller) AccRoot(opts *bind.CallOpts) (*big.Int, error) {
+	var out []interface{}
+	err := _Audit.contract.Call(opts, &out, "accRoot")
+
+	if err != nil {
+		return *new(*big.Int), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
+
+	return out0, err
+
+}
+
+// AccRoot is a free data retrieval call binding the contract method 0x49722391.
+//
+// Solidity: function accRoot() view returns(uint256)
+func (_Audit *AuditSession) AccRoot() (*big.Int, error) {
+	return _Audit.Contract.AccRoot(&_Audit.CallOpts)
+}
+
+// AccRoot is a free data retrieval call binding the contract method 0x49722391.
+//
+// Solidity: function accRoot() view returns(uint256)
+func (_Audit *AuditCallerSession) AccRoot() (*big.Int, error) {
+	return _Audit.Contract.AccRoot(&_Audit.CallOpts)
+}
+
+// AccZeros is a free data retrieval call binding the contract method 0x234bc6a1.
+//
+// Solidity: function accZeros(uint256 level) view returns(uint256)
+func (_Audit *AuditCaller) AccZeros(opts *bind.CallOpts, level *big.Int) (*big.Int, error) {
+	var out []interface{}
+	err := _Audit.contract.Call(opts, &out, "accZeros", level)
+
+	if err != nil {
+		return *new(*big.Int), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
+
+	return out0, err
+
+}
+
+// AccZeros is a free data retrieval call binding the contract method 0x234bc6a1.
+//
+// Solidity: function accZeros(uint256 level) view returns(uint256)
+func (_Audit *AuditSession) AccZeros(level *big.Int) (*big.Int, error) {
+	return _Audit.Contract.AccZeros(&_Audit.CallOpts, level)
+}
+
+// AccZeros is a free data retrieval call binding the contract method 0x234bc6a1.
+//
+// Solidity: function accZeros(uint256 level) view returns(uint256)
+func (_Audit *AuditCallerSession) AccZeros(level *big.Int) (*big.Int, error) {
+	return _Audit.Contract.AccZeros(&_Audit.CallOpts, level)
+}
+
+// AccumulatorRoot is a free data retrieval call binding the contract method 0x0b0f42a6.
+//
+// Solidity: function accumulatorRoot() view returns(bytes32)
+func (_Audit *AuditCaller) AccumulatorRoot(opts *bind.CallOpts) ([32]byte, error) {
+	var out []interface{}
+	err := _Audit.contract.Call(opts, &out, "accumulatorRoot")
+
+	if err != nil {
+		return *new([32]byte), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
+
+	return out0, err
+
+}
+
+// AccumulatorRoot is a free data retrieval call binding the contract method 0x0b0f42a6.
+//
+// Solidity: function accumulatorRoot() view returns(bytes32)
+func (_Audit *AuditSession) AccumulatorRoot() ([32]byte, error) {
+	return _Audit.Contract.AccumulatorRoot(&_Audit.CallOpts)
+}
+
+// AccumulatorRoot is a free data retrieval call binding the contract method 0x0b0f42a6.
+//
+// Solidity: function accumulatorRoot() view returns(bytes32)
+func (_Audit *AuditCallerSession) AccumulatorRoot() ([32]byte, error) {
+	return _Audit.Contract.AccumulatorRoot(&_Audit.CallOpts)
 }
 
 // Challenged is a free data retrieval call binding the contract method 0x2af6f399.
@@ -658,6 +906,37 @@ func (_Audit *AuditCallerSession) ProxiableUUID() ([32]byte, error) {
 	return _Audit.Contract.ProxiableUUID(&_Audit.CallOpts)
 }
 
+// Registry is a free data retrieval call binding the contract method 0x7b103999.
+//
+// Solidity: function registry() view returns(address)
+func (_Audit *AuditCaller) Registry(opts *bind.CallOpts) (common.Address, error) {
+	var out []interface{}
+	err := _Audit.contract.Call(opts, &out, "registry")
+
+	if err != nil {
+		return *new(common.Address), err
+	}
+
+	out0 := *abi.ConvertType(out[0], new(common.Address)).(*common.Address)
+
+	return out0, err
+
+}
+
+// Registry is a free data retrieval call binding the contract method 0x7b103999.
+//
+// Solidity: function registry() view returns(address)
+func (_Audit *AuditSession) Registry() (common.Address, error) {
+	return _Audit.Contract.Registry(&_Audit.CallOpts)
+}
+
+// Registry is a free data retrieval call binding the contract method 0x7b103999.
+//
+// Solidity: function registry() view returns(address)
+func (_Audit *AuditCallerSession) Registry() (common.Address, error) {
+	return _Audit.Contract.Registry(&_Audit.CallOpts)
+}
+
 // SupportsInterface is a free data retrieval call binding the contract method 0x01ffc9a7.
 //
 // Solidity: function supportsInterface(bytes4 interfaceId) view returns(bool)
@@ -802,6 +1081,27 @@ func (_Audit *AuditSession) Initialize(safe common.Address, ledger_ common.Addre
 // Solidity: function initialize(address safe, address ledger_, address federation_, uint8 quorum) returns()
 func (_Audit *AuditTransactorSession) Initialize(safe common.Address, ledger_ common.Address, federation_ common.Address, quorum uint8) (*types.Transaction, error) {
 	return _Audit.Contract.Initialize(&_Audit.TransactOpts, safe, ledger_, federation_, quorum)
+}
+
+// InitializeAccumulator is a paid mutator transaction binding the contract method 0xe24b66eb.
+//
+// Solidity: function initializeAccumulator(address registry_, address poseidonT3_, address poseidonT5_) returns()
+func (_Audit *AuditTransactor) InitializeAccumulator(opts *bind.TransactOpts, registry_ common.Address, poseidonT3_ common.Address, poseidonT5_ common.Address) (*types.Transaction, error) {
+	return _Audit.contract.Transact(opts, "initializeAccumulator", registry_, poseidonT3_, poseidonT5_)
+}
+
+// InitializeAccumulator is a paid mutator transaction binding the contract method 0xe24b66eb.
+//
+// Solidity: function initializeAccumulator(address registry_, address poseidonT3_, address poseidonT5_) returns()
+func (_Audit *AuditSession) InitializeAccumulator(registry_ common.Address, poseidonT3_ common.Address, poseidonT5_ common.Address) (*types.Transaction, error) {
+	return _Audit.Contract.InitializeAccumulator(&_Audit.TransactOpts, registry_, poseidonT3_, poseidonT5_)
+}
+
+// InitializeAccumulator is a paid mutator transaction binding the contract method 0xe24b66eb.
+//
+// Solidity: function initializeAccumulator(address registry_, address poseidonT3_, address poseidonT5_) returns()
+func (_Audit *AuditTransactorSession) InitializeAccumulator(registry_ common.Address, poseidonT3_ common.Address, poseidonT5_ common.Address) (*types.Transaction, error) {
+	return _Audit.Contract.InitializeAccumulator(&_Audit.TransactOpts, registry_, poseidonT3_, poseidonT5_)
 }
 
 // PostOutcome is a paid mutator transaction binding the contract method 0x19be4695.
@@ -949,6 +1249,300 @@ func (_Audit *AuditSession) UpgradeToAndCall(newImplementation common.Address, d
 // Solidity: function upgradeToAndCall(address newImplementation, bytes data) payable returns()
 func (_Audit *AuditTransactorSession) UpgradeToAndCall(newImplementation common.Address, data []byte) (*types.Transaction, error) {
 	return _Audit.Contract.UpgradeToAndCall(&_Audit.TransactOpts, newImplementation, data)
+}
+
+// AuditAccumulatorInitializedIterator is returned from FilterAccumulatorInitialized and is used to iterate over the raw logs and unpacked data for AccumulatorInitialized events raised by the Audit contract.
+type AuditAccumulatorInitializedIterator struct {
+	Event *AuditAccumulatorInitialized // Event containing the contract specifics and raw log
+
+	contract *bind.BoundContract // Generic contract to use for unpacking event data
+	event    string              // Event name to use for unpacking event data
+
+	logs chan types.Log        // Log channel receiving the found contract events
+	sub  ethereum.Subscription // Subscription for errors, completion and termination
+	done bool                  // Whether the subscription completed delivering logs
+	fail error                 // Occurred error to stop iteration
+}
+
+// Next advances the iterator to the subsequent event, returning whether there
+// are any more events found. In case of a retrieval or parsing error, false is
+// returned and Error() can be queried for the exact failure.
+func (it *AuditAccumulatorInitializedIterator) Next() bool {
+	// If the iterator failed, stop iterating
+	if it.fail != nil {
+		return false
+	}
+	// If the iterator completed, deliver directly whatever's available
+	if it.done {
+		select {
+		case log := <-it.logs:
+			it.Event = new(AuditAccumulatorInitialized)
+			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+				it.fail = err
+				return false
+			}
+			it.Event.Raw = log
+			return true
+
+		default:
+			return false
+		}
+	}
+	// Iterator still in progress, wait for either a data or an error event
+	select {
+	case log := <-it.logs:
+		it.Event = new(AuditAccumulatorInitialized)
+		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+			it.fail = err
+			return false
+		}
+		it.Event.Raw = log
+		return true
+
+	case err := <-it.sub.Err():
+		it.done = true
+		it.fail = err
+		return it.Next()
+	}
+}
+
+// Error returns any retrieval or parsing error occurred during filtering.
+func (it *AuditAccumulatorInitializedIterator) Error() error {
+	return it.fail
+}
+
+// Close terminates the iteration process, releasing any pending underlying
+// resources.
+func (it *AuditAccumulatorInitializedIterator) Close() error {
+	it.sub.Unsubscribe()
+	return nil
+}
+
+// AuditAccumulatorInitialized represents a AccumulatorInitialized event raised by the Audit contract.
+type AuditAccumulatorInitialized struct {
+	Registry    common.Address
+	PoseidonT3  common.Address
+	PoseidonT5  common.Address
+	InitialRoot *big.Int
+	Raw         types.Log // Blockchain specific contextual infos
+}
+
+// FilterAccumulatorInitialized is a free log retrieval operation binding the contract event 0x5989300c8b7ad592a129466f7336d516245770e211da7227eb8cf25f471b219a.
+//
+// Solidity: event AccumulatorInitialized(address registry, address poseidonT3, address poseidonT5, uint256 initialRoot)
+func (_Audit *AuditFilterer) FilterAccumulatorInitialized(opts *bind.FilterOpts) (*AuditAccumulatorInitializedIterator, error) {
+
+	logs, sub, err := _Audit.contract.FilterLogs(opts, "AccumulatorInitialized")
+	if err != nil {
+		return nil, err
+	}
+	return &AuditAccumulatorInitializedIterator{contract: _Audit.contract, event: "AccumulatorInitialized", logs: logs, sub: sub}, nil
+}
+
+// WatchAccumulatorInitialized is a free log subscription operation binding the contract event 0x5989300c8b7ad592a129466f7336d516245770e211da7227eb8cf25f471b219a.
+//
+// Solidity: event AccumulatorInitialized(address registry, address poseidonT3, address poseidonT5, uint256 initialRoot)
+func (_Audit *AuditFilterer) WatchAccumulatorInitialized(opts *bind.WatchOpts, sink chan<- *AuditAccumulatorInitialized) (event.Subscription, error) {
+
+	logs, sub, err := _Audit.contract.WatchLogs(opts, "AccumulatorInitialized")
+	if err != nil {
+		return nil, err
+	}
+	return event.NewSubscription(func(quit <-chan struct{}) error {
+		defer sub.Unsubscribe()
+		for {
+			select {
+			case log := <-logs:
+				// New log arrived, parse the event and forward to the user
+				event := new(AuditAccumulatorInitialized)
+				if err := _Audit.contract.UnpackLog(event, "AccumulatorInitialized", log); err != nil {
+					return err
+				}
+				event.Raw = log
+
+				select {
+				case sink <- event:
+				case err := <-sub.Err():
+					return err
+				case <-quit:
+					return nil
+				}
+			case err := <-sub.Err():
+				return err
+			case <-quit:
+				return nil
+			}
+		}
+	}), nil
+}
+
+// ParseAccumulatorInitialized is a log parse operation binding the contract event 0x5989300c8b7ad592a129466f7336d516245770e211da7227eb8cf25f471b219a.
+//
+// Solidity: event AccumulatorInitialized(address registry, address poseidonT3, address poseidonT5, uint256 initialRoot)
+func (_Audit *AuditFilterer) ParseAccumulatorInitialized(log types.Log) (*AuditAccumulatorInitialized, error) {
+	event := new(AuditAccumulatorInitialized)
+	if err := _Audit.contract.UnpackLog(event, "AccumulatorInitialized", log); err != nil {
+		return nil, err
+	}
+	event.Raw = log
+	return event, nil
+}
+
+// AuditAccumulatorLeafAppendedIterator is returned from FilterAccumulatorLeafAppended and is used to iterate over the raw logs and unpacked data for AccumulatorLeafAppended events raised by the Audit contract.
+type AuditAccumulatorLeafAppendedIterator struct {
+	Event *AuditAccumulatorLeafAppended // Event containing the contract specifics and raw log
+
+	contract *bind.BoundContract // Generic contract to use for unpacking event data
+	event    string              // Event name to use for unpacking event data
+
+	logs chan types.Log        // Log channel receiving the found contract events
+	sub  ethereum.Subscription // Subscription for errors, completion and termination
+	done bool                  // Whether the subscription completed delivering logs
+	fail error                 // Occurred error to stop iteration
+}
+
+// Next advances the iterator to the subsequent event, returning whether there
+// are any more events found. In case of a retrieval or parsing error, false is
+// returned and Error() can be queried for the exact failure.
+func (it *AuditAccumulatorLeafAppendedIterator) Next() bool {
+	// If the iterator failed, stop iterating
+	if it.fail != nil {
+		return false
+	}
+	// If the iterator completed, deliver directly whatever's available
+	if it.done {
+		select {
+		case log := <-it.logs:
+			it.Event = new(AuditAccumulatorLeafAppended)
+			if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+				it.fail = err
+				return false
+			}
+			it.Event.Raw = log
+			return true
+
+		default:
+			return false
+		}
+	}
+	// Iterator still in progress, wait for either a data or an error event
+	select {
+	case log := <-it.logs:
+		it.Event = new(AuditAccumulatorLeafAppended)
+		if err := it.contract.UnpackLog(it.Event, it.event, log); err != nil {
+			it.fail = err
+			return false
+		}
+		it.Event.Raw = log
+		return true
+
+	case err := <-it.sub.Err():
+		it.done = true
+		it.fail = err
+		return it.Next()
+	}
+}
+
+// Error returns any retrieval or parsing error occurred during filtering.
+func (it *AuditAccumulatorLeafAppendedIterator) Error() error {
+	return it.fail
+}
+
+// Close terminates the iteration process, releasing any pending underlying
+// resources.
+func (it *AuditAccumulatorLeafAppendedIterator) Close() error {
+	it.sub.Unsubscribe()
+	return nil
+}
+
+// AuditAccumulatorLeafAppended represents a AccumulatorLeafAppended event raised by the Audit contract.
+type AuditAccumulatorLeafAppended struct {
+	Index   *big.Int
+	Leaf    *big.Int
+	NewRoot *big.Int
+	JobId   [32]byte
+	Raw     types.Log // Blockchain specific contextual infos
+}
+
+// FilterAccumulatorLeafAppended is a free log retrieval operation binding the contract event 0xe315a4e7047d3b408fe0f7fa1f3a6ecc0b916d8945efc71fb51954edd1bd66f0.
+//
+// Solidity: event AccumulatorLeafAppended(uint256 indexed index, uint256 leaf, uint256 newRoot, bytes32 indexed jobId)
+func (_Audit *AuditFilterer) FilterAccumulatorLeafAppended(opts *bind.FilterOpts, index []*big.Int, jobId [][32]byte) (*AuditAccumulatorLeafAppendedIterator, error) {
+
+	var indexRule []interface{}
+	for _, indexItem := range index {
+		indexRule = append(indexRule, indexItem)
+	}
+
+	var jobIdRule []interface{}
+	for _, jobIdItem := range jobId {
+		jobIdRule = append(jobIdRule, jobIdItem)
+	}
+
+	logs, sub, err := _Audit.contract.FilterLogs(opts, "AccumulatorLeafAppended", indexRule, jobIdRule)
+	if err != nil {
+		return nil, err
+	}
+	return &AuditAccumulatorLeafAppendedIterator{contract: _Audit.contract, event: "AccumulatorLeafAppended", logs: logs, sub: sub}, nil
+}
+
+// WatchAccumulatorLeafAppended is a free log subscription operation binding the contract event 0xe315a4e7047d3b408fe0f7fa1f3a6ecc0b916d8945efc71fb51954edd1bd66f0.
+//
+// Solidity: event AccumulatorLeafAppended(uint256 indexed index, uint256 leaf, uint256 newRoot, bytes32 indexed jobId)
+func (_Audit *AuditFilterer) WatchAccumulatorLeafAppended(opts *bind.WatchOpts, sink chan<- *AuditAccumulatorLeafAppended, index []*big.Int, jobId [][32]byte) (event.Subscription, error) {
+
+	var indexRule []interface{}
+	for _, indexItem := range index {
+		indexRule = append(indexRule, indexItem)
+	}
+
+	var jobIdRule []interface{}
+	for _, jobIdItem := range jobId {
+		jobIdRule = append(jobIdRule, jobIdItem)
+	}
+
+	logs, sub, err := _Audit.contract.WatchLogs(opts, "AccumulatorLeafAppended", indexRule, jobIdRule)
+	if err != nil {
+		return nil, err
+	}
+	return event.NewSubscription(func(quit <-chan struct{}) error {
+		defer sub.Unsubscribe()
+		for {
+			select {
+			case log := <-logs:
+				// New log arrived, parse the event and forward to the user
+				event := new(AuditAccumulatorLeafAppended)
+				if err := _Audit.contract.UnpackLog(event, "AccumulatorLeafAppended", log); err != nil {
+					return err
+				}
+				event.Raw = log
+
+				select {
+				case sink <- event:
+				case err := <-sub.Err():
+					return err
+				case <-quit:
+					return nil
+				}
+			case err := <-sub.Err():
+				return err
+			case <-quit:
+				return nil
+			}
+		}
+	}), nil
+}
+
+// ParseAccumulatorLeafAppended is a log parse operation binding the contract event 0xe315a4e7047d3b408fe0f7fa1f3a6ecc0b916d8945efc71fb51954edd1bd66f0.
+//
+// Solidity: event AccumulatorLeafAppended(uint256 indexed index, uint256 leaf, uint256 newRoot, bytes32 indexed jobId)
+func (_Audit *AuditFilterer) ParseAccumulatorLeafAppended(log types.Log) (*AuditAccumulatorLeafAppended, error) {
+	event := new(AuditAccumulatorLeafAppended)
+	if err := _Audit.contract.UnpackLog(event, "AccumulatorLeafAppended", log); err != nil {
+		return nil, err
+	}
+	event.Raw = log
+	return event, nil
 }
 
 // AuditFederationUpdatedIterator is returned from FilterFederationUpdated and is used to iterate over the raw logs and unpacked data for FederationUpdated events raised by the Audit contract.
