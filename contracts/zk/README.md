@@ -5,10 +5,29 @@ The circom source for the Adamaton ZK reputation circuit. See
 
 ## Status
 
-- `reputation.circom` — circuit source. **Skeleton only**; the
-  Merkle + leaf gadgets are stubbed with TODOs. The compilable
-  circuit (Poseidon + accumulator inclusion + Semaphore nullifier,
-  per the 2026-05-19 ADR revision) is PR 4b-3.
+- `reputation.circom` — **compilable** circuit (Poseidon +
+  accumulator inclusion + Semaphore nullifier + count/severity
+  predicates, per the 2026-05-19 ADR revision). Verified to
+  compile with circom 2.2.3 + circomlib at depth=20, maxN=16:
+
+  ```
+  non-linear constraints: 84386
+  linear constraints:     95324
+  public inputs:          5     (accumulatorRoot, minAuditedPasses,
+                                 maxSeverityBps, contextHash, nullifierHash)
+  private inputs:         706
+  wires:                  180001
+  ```
+
+  84k non-linear constraints fits pot17 (131k) and pot18 (262k)
+  with headroom — the validation that the keccak→Poseidon switch
+  (PR 4b-1) was necessary: a keccak version would have been ~50M
+  constraints, ~200x over any reasonable ceiling.
+
+  The trusted-setup ceremony + generated `ReputationVerifier.sol`
+  (wrapped to `IReputationVerifier`) + fixture-proof Foundry tests
+  are PR 4b-3b. `zk/build/` (the r1cs/wasm/sym compile outputs) is
+  gitignored — regenerate with the build pipeline below.
 - `poseidon_t3.bin` / `poseidon_t5.bin` — circomlibjs-generated
   Poseidon EVM bytecode (2-input + 4-input over bn254). Deployed
   via CREATE; the consuming contract holds the address. Output
