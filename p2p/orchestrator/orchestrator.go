@@ -878,15 +878,19 @@ func (o *Orchestrator) verifyZKReputation(job types.Job) error {
 	if job.ZKReputationMaxSeverityBps > 10_000 {
 		return fmt.Errorf("orchestrator: ZKReputation predicate maxSeverityBps must be <= 10000, got %d", job.ZKReputationMaxSeverityBps)
 	}
-	if job.ZKReputationCommitmentRoot == ([32]byte{}) {
-		return fmt.Errorf("orchestrator: ZKReputation commitment root must be non-zero")
+	if job.ZKReputationAccumulatorRoot == ([32]byte{}) {
+		return fmt.Errorf("orchestrator: ZKReputation accumulator root must be non-zero")
+	}
+	if job.ZKReputationNullifierHash == ([32]byte{}) {
+		return fmt.Errorf("orchestrator: ZKReputation nullifier hash must be non-zero")
 	}
 	if err := o.ReputationVerifier.Verify(
 		job.ZKReputationProof,
-		job.ZKReputationCommitmentRoot,
+		job.ZKReputationAccumulatorRoot,
 		job.ZKReputationMinPasses,
 		job.ZKReputationMaxSeverityBps,
 		job.ZKReputationContextHash,
+		job.ZKReputationNullifierHash,
 	); err != nil {
 		return fmt.Errorf("orchestrator: ReputationVerifier.Verify: %w", err)
 	}

@@ -1105,28 +1105,31 @@ type fakeRepVerifier struct {
 }
 
 type fakeRepVerifyCall struct {
-	proof          []byte
-	commitmentRoot [32]byte
-	minPasses      uint8
-	maxSeverityBps uint16
-	contextHash    [32]byte
+	proof           []byte
+	accumulatorRoot [32]byte
+	minPasses       uint8
+	maxSeverityBps  uint16
+	contextHash     [32]byte
+	nullifierHash   [32]byte
 }
 
 func (f *fakeRepVerifier) Verify(
 	proof []byte,
-	commitmentRoot [32]byte,
+	accumulatorRoot [32]byte,
 	minAuditedPasses uint8,
 	maxSeverityBps uint16,
 	contextHash [32]byte,
+	nullifierHash [32]byte,
 ) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.verifyCalls = append(f.verifyCalls, fakeRepVerifyCall{
-		proof:          append([]byte(nil), proof...),
-		commitmentRoot: commitmentRoot,
-		minPasses:      minAuditedPasses,
-		maxSeverityBps: maxSeverityBps,
-		contextHash:    contextHash,
+		proof:           append([]byte(nil), proof...),
+		accumulatorRoot: accumulatorRoot,
+		minPasses:       minAuditedPasses,
+		maxSeverityBps:  maxSeverityBps,
+		contextHash:     contextHash,
+		nullifierHash:   nullifierHash,
 	})
 	return f.verifyErr
 }
@@ -1160,12 +1163,15 @@ func TestOrchestrator_ZKReputationMode_VerifiesAndProceeds(t *testing.T) {
 	var root [32]byte
 	root[0] = 0x42
 	job.ZKReputationProof = []byte{0x01, 0x02, 0x03}
-	job.ZKReputationCommitmentRoot = root
+	job.ZKReputationAccumulatorRoot = root
 	job.ZKReputationMinPasses = 5
 	job.ZKReputationMaxSeverityBps = 750
 	var ctxHash [32]byte
 	ctxHash[31] = 0x99
 	job.ZKReputationContextHash = ctxHash
+	var nullHash [32]byte
+	nullHash[0] = 0x77
+	job.ZKReputationNullifierHash = nullHash
 
 	out, err := o.Submit(job)
 	if err != nil {
@@ -1181,8 +1187,8 @@ func TestOrchestrator_ZKReputationMode_VerifiesAndProceeds(t *testing.T) {
 	if !bytesEqual(call.proof, job.ZKReputationProof) {
 		t.Errorf("proof forwarded incorrectly")
 	}
-	if call.commitmentRoot != root {
-		t.Errorf("commitmentRoot mismatch")
+	if call.accumulatorRoot != root {
+		t.Errorf("accumulatorRoot mismatch")
 	}
 	if call.minPasses != 5 {
 		t.Errorf("minPasses mismatch: got %d", call.minPasses)
@@ -1192,6 +1198,9 @@ func TestOrchestrator_ZKReputationMode_VerifiesAndProceeds(t *testing.T) {
 	}
 	if call.contextHash != ctxHash {
 		t.Errorf("contextHash mismatch")
+	}
+	if call.nullifierHash != nullHash {
+		t.Errorf("nullifierHash mismatch")
 	}
 }
 
@@ -1208,9 +1217,12 @@ func TestOrchestrator_ZKReputationMode_RejectsBadProof(t *testing.T) {
 	var root [32]byte
 	root[0] = 0xAA
 	job.ZKReputationProof = []byte{0x99}
-	job.ZKReputationCommitmentRoot = root
+	job.ZKReputationAccumulatorRoot = root
 	job.ZKReputationMinPasses = 1
 	job.ZKReputationMaxSeverityBps = 0
+	var nullHash [32]byte
+	nullHash[0] = 0x88
+	job.ZKReputationNullifierHash = nullHash
 
 	if _, err := o.Submit(job); err == nil {
 		t.Fatalf("Submit must reject when verifier errors")
@@ -1283,7 +1295,7 @@ func TestOrchestrator_ZKReputationMode_NilVerifierRejects(t *testing.T) {
 	var root [32]byte
 	root[0] = 0xCC
 	job.ZKReputationProof = []byte{0xAA}
-	job.ZKReputationCommitmentRoot = root
+	job.ZKReputationAccumulatorRoot = root
 	job.ZKReputationMinPasses = 1
 
 	if _, err := o.Submit(job); err == nil {

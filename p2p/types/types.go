@@ -87,16 +87,18 @@ type Job struct {
 	// See contracts/docs/ADR-003-zk-reputation.md.
 	ZKReputationProof []byte
 
-	// ZKReputationCommitmentRoot is the worker's
-	// Registry.commitmentRootOf(tokenId) at proving time. The
-	// orchestrator MUST cross-check this against the live chain
-	// value before calling Verify — a stale root would let a
-	// worker prove against a no-longer-valid history.
-	ZKReputationCommitmentRoot [32]byte
+	// ZKReputationAccumulatorRoot is the Audit contract's global
+	// accumulatorRoot() at proving time. The orchestrator MUST
+	// cross-check this against the live chain value before calling
+	// Verify — a stale root would let a worker prove against an
+	// out-of-date audit set. (Revised 2026-05-19: was
+	// ZKReputationCommitmentRoot under the per-worker-tree model,
+	// now the global audit accumulator root.)
+	ZKReputationAccumulatorRoot [32]byte
 
 	// ZKReputationMinPasses is the predicate's count threshold:
-	// "I have at least this many passing audits committed under
-	// commitmentRoot".
+	// "I have at least this many passing audits committed in the
+	// accumulator".
 	ZKReputationMinPasses uint8
 
 	// ZKReputationMaxSeverityBps is the predicate's aggregate
@@ -110,6 +112,13 @@ type Job struct {
 	// value; the verifier rejects on mismatch. Prevents proof replay
 	// across jobs.
 	ZKReputationContextHash [32]byte
+
+	// ZKReputationNullifierHash is Poseidon(idSecret, contextHash),
+	// published so the verifier contract can record + reject a
+	// repeat. Prevents a worker reusing one proof for the same
+	// job. (Added 2026-05-19 with the Semaphore-nullifier circuit
+	// revision.)
+	ZKReputationNullifierHash [32]byte
 }
 
 type JobReceipt struct {

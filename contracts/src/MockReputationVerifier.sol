@@ -36,17 +36,19 @@ contract MockReputationVerifier is IReputationVerifier {
 
     function verify(
         bytes calldata proof,
-        bytes32 commitmentRoot,
+        bytes32 accumulatorRoot,
         uint8 minAuditedPasses,
         uint16 maxSeverityBps,
-        bytes32 /* contextHash */
+        bytes32 /* contextHash */,
+        bytes32 nullifierHash
     ) external pure returns (bool ok) {
         // Shape-only checks. A real verifier would invoke a
         // bn254 pairing precompile here and reject on a bad proof.
         if (proof.length == 0) revert MockProofMalformed();
-        if (commitmentRoot == bytes32(0)) revert MockProofMalformed();
+        if (accumulatorRoot == bytes32(0)) revert MockProofMalformed();
         if (minAuditedPasses == 0) revert MockProofMalformed();
         if (maxSeverityBps > MAX_SEVERITY_BPS) revert MockProofMalformed();
+        if (nullifierHash == bytes32(0)) revert MockProofMalformed();
         return true;
     }
 }

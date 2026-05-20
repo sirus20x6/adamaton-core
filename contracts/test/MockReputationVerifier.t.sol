@@ -19,32 +19,38 @@ contract MockReputationVerifierTest is Test {
     function test_verify_acceptsWellFormedInputs() public view {
         bool ok = verifier.verify(
             hex"deadbeef",                          // proof: any non-empty
-            bytes32(uint256(0x42)),                 // commitmentRoot: non-zero
-            3,                                      // minAuditedPasses: ≥ 1
-            500,                                    // maxSeverityBps: ≤ 10000
-            bytes32(uint256(0x99))                  // contextHash: anything
+            bytes32(uint256(0x42)),                 // accumulatorRoot: non-zero
+            3,                                      // minAuditedPasses: >= 1
+            500,                                    // maxSeverityBps: <= 10000
+            bytes32(uint256(0x99)),                 // contextHash: anything
+            bytes32(uint256(0x55))                  // nullifierHash: non-zero
         );
         assertTrue(ok);
     }
 
     function test_verify_revertsOnEmptyProof() public {
         vm.expectRevert(MockReputationVerifier.MockProofMalformed.selector);
-        verifier.verify(hex"", bytes32(uint256(0x42)), 1, 0, bytes32(0));
+        verifier.verify(hex"", bytes32(uint256(0x42)), 1, 1, bytes32(0), bytes32(uint256(1)));
     }
 
     function test_verify_revertsOnZeroRoot() public {
         vm.expectRevert(MockReputationVerifier.MockProofMalformed.selector);
-        verifier.verify(hex"01", bytes32(0), 1, 0, bytes32(0));
+        verifier.verify(hex"01", bytes32(0), 1, 1, bytes32(0), bytes32(uint256(1)));
     }
 
     function test_verify_revertsOnZeroMinPasses() public {
         vm.expectRevert(MockReputationVerifier.MockProofMalformed.selector);
-        verifier.verify(hex"01", bytes32(uint256(1)), 0, 0, bytes32(0));
+        verifier.verify(hex"01", bytes32(uint256(1)), 0, 1, bytes32(0), bytes32(uint256(1)));
     }
 
     function test_verify_revertsOnSeverityOverflow() public {
         vm.expectRevert(MockReputationVerifier.MockProofMalformed.selector);
-        verifier.verify(hex"01", bytes32(uint256(1)), 1, 10_001, bytes32(0));
+        verifier.verify(hex"01", bytes32(uint256(1)), 1, 10_001, bytes32(0), bytes32(uint256(1)));
+    }
+
+    function test_verify_revertsOnZeroNullifier() public {
+        vm.expectRevert(MockReputationVerifier.MockProofMalformed.selector);
+        verifier.verify(hex"01", bytes32(uint256(1)), 1, 100, bytes32(0), bytes32(0));
     }
 
     function test_verificationKeyHash_isZero() public view {

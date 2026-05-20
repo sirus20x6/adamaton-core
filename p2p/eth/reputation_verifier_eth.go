@@ -95,10 +95,11 @@ func (e *ReputationVerifierEngine) bind() (*abigen.ReputationVerifier, error) {
 // IReputationVerifier.sol).
 func (e *ReputationVerifierEngine) Verify(
 	proof []byte,
-	commitmentRoot [32]byte,
+	accumulatorRoot [32]byte,
 	minAuditedPasses uint8,
 	maxSeverityBps uint16,
 	contextHash [32]byte,
+	nullifierHash [32]byte,
 ) error {
 	b, err := e.bind()
 	if err != nil {
@@ -107,10 +108,11 @@ func (e *ReputationVerifierEngine) Verify(
 	ok, err := b.Verify(
 		&bind.CallOpts{Context: e.ctx},
 		proof,
-		commitmentRoot,
+		accumulatorRoot,
 		minAuditedPasses,
 		maxSeverityBps,
 		contextHash,
+		nullifierHash,
 	)
 	if err != nil {
 		// The real Groth16 verifier reverts on invalid proofs (the

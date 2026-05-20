@@ -24,10 +24,11 @@ type ReputationVerifier interface {
 	// underlying pairing check rejects.
 	Verify(
 		proof []byte,
-		commitmentRoot [32]byte,
+		accumulatorRoot [32]byte,
 		minAuditedPasses uint8,
 		maxSeverityBps uint16,
 		contextHash [32]byte,
+		nullifierHash [32]byte,
 	) error
 
 	// VerificationKeyHash returns the fingerprint of the

@@ -22,7 +22,7 @@
         "internalType": "bytes"
       },
       {
-        "name": "commitmentRoot",
+        "name": "accumulatorRoot",
         "type": "bytes32",
         "internalType": "bytes32"
       },
@@ -38,6 +38,11 @@
       },
       {
         "name": "contextHash",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "nullifierHash",
         "type": "bytes32",
         "internalType": "bytes32"
       }
