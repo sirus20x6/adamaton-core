@@ -35,6 +35,40 @@ var retainedCPUFeatures = map[string]struct{}{
 	"fp":       {},
 }
 
+// nodeNameEnv is the single knob that pins a worker's node identity (the
+// `@<host>` suffix of its evo.workers id). It exists because one physical
+// box can run several compose stacks: keying the suffix off the container
+// kernel hostname (os.Hostname) let two stacks on the same machine register
+// under different names and the Nodes UI rendered one box as two racks. By
+// reading one explicit env var — set to a single value per physical host —
+// every worker on that box registers under the same suffix, so a phantom
+// second rack is impossible at the source. Honoured by the Python
+// cluster-sidecar too (registry.py), so Go and Python agree.
+const nodeNameEnv = "WORKER_HOSTNAME"
+
+// resolveHostname returns the worker's node identity: WORKER_HOSTNAME when
+// set, otherwise the container/kernel hostname, otherwise "unknown". The
+// env takes precedence so identity no longer depends on the fragile
+// compose `hostname:` key (or a random container-id hash when that key is
+// absent). A one-time warning on the fallback path makes a misconfigured
+// host visible instead of silently splitting into a second rack.
+func resolveHostname(logger *logrus.Logger) string {
+	if h := strings.TrimSpace(os.Getenv(nodeNameEnv)); h != "" {
+		return h
+	}
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "unknown"
+	}
+	if logger != nil {
+		logger.WithField("hostname", host).Warnf(
+			"%s unset; using os.Hostname() for worker node identity "+
+				"(set %s to one value per physical host so co-located stacks share a rack)",
+			nodeNameEnv, nodeNameEnv)
+	}
+	return host
+}
+
 // Detect populates a Capabilities snapshot by probing the local host.
 // Every probe is best-effort: a failure leaves the corresponding field
 // at its zero value rather than returning an error. The single Info log
@@ -46,11 +80,7 @@ func Detect(logger *logrus.Logger) Capabilities {
 		CPUFeatures: []string{},
 	}
 
-	host, err := os.Hostname()
-	if err != nil || host == "" {
-		host = "unknown"
-	}
-	caps.Hostname = host
+	caps.Hostname = resolveHostname(logger)
 
 	caps.CPUFeatures = parseProcCPUInfo()
 	caps.RAMGB = parseProcMemInfo()
