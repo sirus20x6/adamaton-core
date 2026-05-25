@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
 	"sync"
 	"time"
@@ -120,13 +119,11 @@ func registerImpl(ctx context.Context, pool *pgxpool.Pool, opts RegisterOptions)
 	var caps Capabilities
 	if opts.SkipHardwareDetection {
 		// Cheap defaults only — no /proc reads, no subprocess execs. Tests
-		// rely on this path to avoid touching the host.
-		host, err := os.Hostname()
-		if err != nil || host == "" {
-			host = "unknown"
-		}
+		// rely on this path to avoid touching the host. Node identity still
+		// honours WORKER_HOSTNAME (resolveHostname) so the cheap path and
+		// Detect() agree on the @suffix.
 		caps = Capabilities{
-			Hostname:    host,
+			Hostname:    resolveHostname(opts.Logger),
 			CPUArch:     runtime.GOARCH,
 			CPUCount:    runtime.NumCPU(),
 			CPUFeatures: []string{},
