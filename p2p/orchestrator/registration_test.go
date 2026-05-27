@@ -6,11 +6,14 @@
 // This file contains two test classes:
 //
 //  1. TestRegistration_EndToEnd_OnAnvil — the full v1.0 flow against a
-//     locally-spawned Anvil instance with Part A's contracts deployed,
-//     Part B's eth.* adapters wired into the orchestrator, and Part D's
-//     anvil bring-up helpers. Until those parts land, the test is
-//     guarded by t.Skip with an explicit dependency list so the gate is
-//     visible (rather than silently passing).
+//     locally-spawned Anvil instance with the deployed contracts, the
+//     eth.* adapters wired into the orchestrator, and the anvil bring-up
+//     helpers. The supporting infrastructure (contracts + ABIs, the
+//     p2p/eth adapters, and the p2p/eth/testharness anvil/deploy helpers)
+//     now exists; the test body below is still a sketch, so it is guarded
+//     by t.Skip until it is fleshed out. When implemented it will require
+//     a live `anvil` binary (Foundry) on PATH — see StartAnvil, which
+//     itself t.Skip's when anvil is absent.
 //
 //  2. TestRegistration_EndToEnd_InMemory — the same scenario shape run
 //     against the StubLedger / StubAudit / StubFederation from
@@ -34,20 +37,25 @@ import (
 	"github.com/sirus20x6/adamaton-core/p2p/types"
 )
 
-// TestRegistration_EndToEnd_OnAnvil is the v1.0 end-to-end gate. It
-// requires:
+// TestRegistration_EndToEnd_OnAnvil is the v1.0 end-to-end gate. The
+// supporting pieces it leans on are all present on this branch now:
 //
-//   - Part A: core/contracts/script/{Deploy,BootstrapGenesis}.s.sol +
-//     compiled ABIs at core/contracts/abi/*.json.
-//   - Part B: core/p2p/eth/{client,ledger_eth,federation_eth,audit_eth}.go
-//     with the eth.NewLedger / NewFederation / NewAuditPoster constructors.
-//   - Part D: a testharness/anvil helper (Spawn, Deploy, Bootstrap) that
-//     brings up Anvil, runs the deploy script, and seeds the founder.
+//   - contracts/script/{Deploy,BootstrapGenesis}.s.sol + compiled ABIs at
+//     contracts/abi/*.json.
+//   - p2p/eth/{client,ledger_eth,federation_eth,audit_eth}.go with the
+//     eth.NewClient / ledger / federation / audit-poster constructors.
+//   - p2p/eth/testharness anvil + deploy helpers (StartAnvil, Anvil.Deploy,
+//     bootstrap) that bring up Anvil, run the deploy script, and seed the
+//     founder.
 //
-// Until those land, this test is skipped with the dependency list so the
-// reason is visible in CI output.
+// What is still missing is the test body itself (the steps below are a
+// sketch, not executable assertions) AND a live external dependency: a
+// real `anvil` node from Foundry must be on PATH. StartAnvil t.Skip's when
+// anvil is absent, so a fleshed-out version would self-skip on a host
+// without Foundry rather than fail. Until the body is written, this test
+// stays skipped so it doesn't silently report a green pass it never ran.
 func TestRegistration_EndToEnd_OnAnvil(t *testing.T) {
-	t.Skip("requires Part A (contracts + scripts), Part B (eth adapters), Part D (anvil helpers) — none committed yet on this branch")
+	t.Skip("test body not yet implemented; when written it requires a live anvil node (Foundry) on PATH — the contracts, eth adapters, and anvil/deploy helpers it depends on are all present")
 
 	// Sketch of what the test will do once dependencies land:
 	//

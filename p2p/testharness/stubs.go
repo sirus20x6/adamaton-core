@@ -304,6 +304,15 @@ func (s *StubLedger) PayoutFromReserve(to types.NodeID, amount types.Gwei, reaso
 	return nil
 }
 
+// CommitStealth is a no-op for the in-memory stub — there's no on-chain
+// settle path to route through, so committing a stealth recipient has no
+// observable effect on the stub's balances. Returning nil keeps the
+// iface.LedgerEngine contract satisfied; tests that exercise stealth-routing
+// behaviour use the eth-backed engine, not this stub.
+func (s *StubLedger) CommitStealth(jobID types.JobID, stealthAddress []byte, schemeID uint8, ephemeralPubKey, metadata []byte) error {
+	return nil
+}
+
 // ----------------------------------------------------------------------------
 // StubAudit
 // ----------------------------------------------------------------------------
