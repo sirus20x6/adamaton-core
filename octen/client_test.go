@@ -174,6 +174,73 @@ func TestClient_EmptyPassage(t *testing.T) {
 	}
 }
 
+func TestClient_HTTPError_IncludesBodyTail(t *testing.T) {
+	// The sidecar's own error message must reach the caller, not just a
+	// bare status code. The fake returns "synthetic failure" as the 500
+	// body for any "boom" input.
+	f := newFakeOcten(t)
+	c := NewClient(f.server.URL, "octen-test", silentLogger(t))
+	_, err := c.EmbedQuery(context.Background(), "this boom should 500")
+	if err == nil {
+		t.Fatal("expected HTTP error")
+	}
+	if !strings.Contains(err.Error(), "HTTP 500") {
+		t.Errorf("expected HTTP 500 in error, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "synthetic failure") {
+		t.Errorf("expected response body tail in error, got %v", err)
+	}
+}
+
+// dimMismatchServer returns a single embedding of the given dimension,
+// ignoring EmbedDim — used to drive the negative-case dim check.
+func dimMismatchServer(t *testing.T, dim int) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/embeddings", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad req", http.StatusBadRequest)
+			return
+		}
+		items := make([]map[string]any, len(req.Input))
+		for i := range req.Input {
+			items[i] = map[string]any{
+				"object":    "embedding",
+				"embedding": make([]float32, dim),
+				"index":     i,
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data":   items,
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestClient_EmbedQuery_DimMismatchRejected(t *testing.T) {
+	// Sidecar misconfigured / wrong model swapped in: emits 768-dim
+	// vectors where pgvector(1024) is expected. The client must reject
+	// rather than silently corrupt the index.
+	srv := dimMismatchServer(t, 768)
+	c := NewClient(srv.URL, "octen-test", silentLogger(t))
+	_, err := c.EmbedQuery(context.Background(), "anything")
+	if err == nil {
+		t.Fatal("expected dim-mismatch error, got nil")
+	}
+	if !strings.Contains(err.Error(), "dim mismatch") {
+		t.Errorf("expected 'dim mismatch' in error, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "768") || !strings.Contains(err.Error(), "1024") {
+		t.Errorf("error should report got=768 want=1024, got %v", err)
+	}
+}
+
 func silentLogger(t *testing.T) *logrus.Logger {
 	t.Helper()
 	l := logrus.New()
