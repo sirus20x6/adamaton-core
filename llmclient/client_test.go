@@ -3,6 +3,7 @@ package llmclient
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func fakeChatServer(t *testing.T, responseText string, hits *atomic.Int64) *httptest.Server {
@@ -148,6 +150,226 @@ func TestSinkDropsWhenBufferFull(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	s.Stop(ctx)
+}
+
+// flakyChatServer fails the first failN requests with the given status,
+// then succeeds with responseText. It records every hit so a test can
+// assert the retry count. If retryAfter > 0 it is sent as a Retry-After
+// header (delta-seconds) on the failing responses.
+func flakyChatServer(t *testing.T, failN int, status int, retryAfterSecs int, responseText string, hits *atomic.Int64) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := hits.Add(1)
+		if int(n) <= failN {
+			if retryAfterSecs > 0 {
+				w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfterSecs))
+			}
+			http.Error(w, "transient boom", status)
+			return
+		}
+		resp := map[string]any{
+			"choices": []map[string]any{{
+				"message":       map[string]any{"role": "assistant", "content": responseText},
+				"finish_reason": "stop",
+			}},
+			"usage": map[string]int{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+}
+
+func TestPostChatRetriesTransient5xxThenSucceeds(t *testing.T) {
+	var hits atomic.Int64
+	// Fail twice with 503, then succeed. With retryBaseDelay=200ms and full
+	// jitter the total wait is small; bound the test with a context anyway.
+	srv := flakyChatServer(t, 2, http.StatusServiceUnavailable, 0, "recovered", &hits)
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "", "m")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	resp, err := c.Complete(ctx, ChatRequest{User: "hi"})
+	if err != nil {
+		t.Fatalf("Complete after retries: %v", err)
+	}
+	if resp.Text != "recovered" {
+		t.Errorf("Text=%q want recovered", resp.Text)
+	}
+	if got := hits.Load(); got != 3 {
+		t.Errorf("hits=%d want 3 (2 failures + 1 success)", got)
+	}
+}
+
+func TestPostChatRetries429(t *testing.T) {
+	var hits atomic.Int64
+	srv := flakyChatServer(t, 1, http.StatusTooManyRequests, 0, "ok", &hits)
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "m")
+	if _, err := c.Complete(context.Background(), ChatRequest{User: "hi"}); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Errorf("hits=%d want 2 (1x 429 + 1 success)", got)
+	}
+}
+
+func TestPostChatDoesNotRetryNonTransient4xx(t *testing.T) {
+	var hits atomic.Int64
+	// 400 is a hard failure — the same bad request will fail identically,
+	// so we must not retry it.
+	srv := flakyChatServer(t, 100, http.StatusBadRequest, 0, "unused", &hits)
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "m")
+	_, err := c.Complete(context.Background(), ChatRequest{User: "hi"})
+	if err == nil {
+		t.Fatal("expected error on persistent 400")
+	}
+	if !strings.Contains(err.Error(), "HTTP 400") {
+		t.Errorf("error should carry HTTP 400, got %v", err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Errorf("hits=%d want 1 (no retry on 4xx)", got)
+	}
+}
+
+func TestPostChatGivesUpAfterMaxRetries(t *testing.T) {
+	var hits atomic.Int64
+	// Always 500. We should attempt 1 + maxRetries times then give up.
+	srv := flakyChatServer(t, 1<<30, http.StatusInternalServerError, 0, "never", &hits)
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "m")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	_, err := c.Complete(ctx, ChatRequest{User: "hi"})
+	if err == nil {
+		t.Fatal("expected error after exhausting retries")
+	}
+	if got := hits.Load(); int(got) != maxRetries+1 {
+		t.Errorf("hits=%d want %d (1 initial + %d retries)", got, maxRetries+1, maxRetries)
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	if d := parseRetryAfter("3"); d != 3*time.Second {
+		t.Errorf("delta-seconds: got %v want 3s", d)
+	}
+	if d := parseRetryAfter(""); d != 0 {
+		t.Errorf("empty: got %v want 0", d)
+	}
+	if d := parseRetryAfter("-5"); d != 0 {
+		t.Errorf("negative: got %v want 0", d)
+	}
+	if d := parseRetryAfter("not-a-number"); d != 0 {
+		t.Errorf("garbage: got %v want 0", d)
+	}
+	// HTTP-date in the future yields a positive (approximate) duration.
+	future := time.Now().Add(2 * time.Second).UTC().Format(http.TimeFormat)
+	if d := parseRetryAfter(future); d <= 0 || d > 3*time.Second {
+		t.Errorf("http-date: got %v want ~2s", d)
+	}
+}
+
+func TestBackoffDelayRespectsRetryAfterAndCap(t *testing.T) {
+	// Retry-After overrides computed backoff.
+	if d := backoffDelay(0, 5*time.Second); d != 5*time.Second {
+		t.Errorf("retry-after override: got %v want 5s", d)
+	}
+	// Retry-After above the cap is clamped.
+	if d := backoffDelay(0, time.Hour); d != retryMaxBackoff {
+		t.Errorf("retry-after clamp: got %v want %v", d, retryMaxBackoff)
+	}
+	// Full jitter keeps every computed delay within [0, cap].
+	for attempt := 0; attempt < 20; attempt++ {
+		d := backoffDelay(attempt, 0)
+		if d < 0 || d > retryMaxBackoff {
+			t.Errorf("attempt %d: delay %v out of [0, %v]", attempt, d, retryMaxBackoff)
+		}
+	}
+}
+
+func TestCompleteRespectsRetryAfterHeader(t *testing.T) {
+	var hits atomic.Int64
+	// One 429 carrying Retry-After: 1, then success. The retry must wait
+	// at least ~1s (the server's pacing), not the sub-200ms base backoff.
+	srv := flakyChatServer(t, 1, http.StatusTooManyRequests, 1, "paced", &hits)
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "m")
+	start := time.Now()
+	resp, err := c.Complete(context.Background(), ChatRequest{User: "hi"})
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if resp.Text != "paced" {
+		t.Errorf("Text=%q want paced", resp.Text)
+	}
+	if elapsed := time.Since(start); elapsed < 900*time.Millisecond {
+		t.Errorf("expected to honour Retry-After ~1s, only waited %v", elapsed)
+	}
+}
+
+func TestCompleteReturnsImmediatelyOnDeadlineExceeded(t *testing.T) {
+	var hits atomic.Int64
+	srv := fakeChatServer(t, "unreached", &hits)
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "m")
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err := c.Complete(ctx, ChatRequest{User: "hi"})
+	if err == nil {
+		t.Fatal("expected deadline-exceeded error")
+	}
+	if !strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
+		t.Errorf("error should wrap deadline exceeded, got %v", err)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Errorf("no request should be sent on an already-expired ctx; hits=%d", got)
+	}
+}
+
+func TestCompleteReturnsImmediatelyOnCancel(t *testing.T) {
+	var hits atomic.Int64
+	srv := fakeChatServer(t, "unreached", &hits)
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "m")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // cancel before the call
+	_, err := c.Complete(ctx, ChatRequest{User: "hi"})
+	if err == nil {
+		t.Fatal("expected cancellation error")
+	}
+	if !strings.Contains(err.Error(), context.Canceled.Error()) {
+		t.Errorf("error should wrap context.Canceled, got %v", err)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Errorf("no request should be sent on a cancelled ctx; hits=%d", got)
+	}
+}
+
+// TestSinkDropsOnFullBuffer exercises the real drop path (sink.go:155-162):
+// a non-nil pool with a buffered channel that no worker is draining. We
+// build the TraceSink directly (white-box, same package) with a sentinel
+// pool and zero running workers so Enqueue's only outlet is the full
+// channel — every enqueue past capacity must increment the drop counter.
+func TestSinkDropsOnFullBuffer(t *testing.T) {
+	const cap = 2
+	s := &TraceSink{
+		pool:    &pgxpool.Pool{}, // non-nil sentinel; never dereferenced by Enqueue
+		ch:      make(chan traceRow, cap),
+		metrics: NewSinkMetrics(),
+	}
+	const enqueued = 10
+	for i := 0; i < enqueued; i++ {
+		s.Enqueue(traceRow{ID: uuid.New(), SessionID: uuid.New()})
+	}
+	// The first `cap` rows fit in the buffer; the rest are dropped.
+	wantDropped := int64(enqueued - cap)
+	if got := s.Dropped(); got != wantDropped {
+		t.Errorf("Dropped()=%d want %d", got, wantDropped)
+	}
+	// The buffer should hold exactly cap rows (none drained).
+	if got := len(s.ch); got != cap {
+		t.Errorf("buffered=%d want %d", got, cap)
+	}
 }
 
 func TestAssembleMessagesOrder(t *testing.T) {

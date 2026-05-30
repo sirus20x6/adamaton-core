@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -132,7 +133,12 @@ func (c *Client) embed(ctx context.Context, inputs []string, inputType string) (
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("octen: HTTP %d", resp.StatusCode)
+		// Include a bounded tail of the body so the sidecar's own error
+		// message (model not loaded, bad input_type, OOM) reaches the
+		// caller's logs instead of a bare status code. Mirrors llmclient's
+		// HTTP-error formatting.
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		return nil, fmt.Errorf("octen: HTTP %d: %s", resp.StatusCode, tail(string(respBody), 200))
 	}
 
 	var parsed embedResp
@@ -157,4 +163,13 @@ func (c *Client) embed(ctx context.Context, inputs []string, inputType string) (
 		out[item.Index] = item.Embedding
 	}
 	return out, nil
+}
+
+// tail returns the last n bytes of s, prefixed with "..." when truncated.
+// Mirrors llmclient.tail so embed errors surface the sidecar's own message.
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return "..." + s[len(s)-n:]
 }

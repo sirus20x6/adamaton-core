@@ -7,13 +7,26 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
+)
+
+// Retry knobs for transient (429 / 5xx / transport) failures in postChat.
+// Bounded exponential backoff with full jitter; capped at maxRetries
+// attempts beyond the first. A 429/503 carrying Retry-After overrides the
+// computed backoff (clamped to retryMaxBackoff) so we honour the server's
+// own pacing.
+const (
+	maxRetries      = 4
+	retryBaseDelay  = 200 * time.Millisecond
+	retryMaxBackoff = 10 * time.Second
 )
 
 // Client is the one type every service uses. Pool/Sink may be nil — in
@@ -127,6 +140,14 @@ func (c *Client) Complete(ctx context.Context, req ChatRequest) (ChatResponse, e
 	body, err := buildRequestBody(c.Model, messages, req.Opts)
 	if err != nil {
 		return ChatResponse{}, err
+	}
+
+	// Bail before dialing if the caller's context is already done — an
+	// expired deadline or an explicit cancel should not fire a doomed
+	// request (and postChat's retry loop, having nothing to retry, would
+	// otherwise surface a confusing transport error instead of the cause).
+	if err := ctx.Err(); err != nil {
+		return ChatResponse{}, fmt.Errorf("llmclient: %w", err)
 	}
 
 	start := time.Now()
@@ -283,11 +304,60 @@ func (p chatResponse) preferredText() string {
 	return msg.Reasoning
 }
 
+// postChat fires the chat-completions request with bounded exponential
+// backoff + full jitter for transient failures (HTTP 429, any 5xx, and
+// transport errors). A non-transient failure (4xx other than 429, a parse
+// error, zero choices) returns immediately — retrying those would just burn
+// the same error. When the server sends a Retry-After header on a 429/503,
+// it overrides the computed backoff so we follow the backend's own pacing.
 func (c *Client) postChat(ctx context.Context, body []byte) (chatResponse, json.RawMessage, error) {
+	var (
+		parsed chatResponse
+		raw    json.RawMessage
+		err    error
+	)
+	for attempt := 0; ; attempt++ {
+		// Honour cancellation before each attempt so a dead context doesn't
+		// fire a doomed request or sleep through a backoff.
+		if cerr := ctx.Err(); cerr != nil {
+			if err != nil {
+				return chatResponse{}, raw, err
+			}
+			return chatResponse{}, raw, fmt.Errorf("llmclient: %w", cerr)
+		}
+
+		var (
+			status     int
+			retryAfter time.Duration
+		)
+		parsed, raw, status, retryAfter, err = c.postChatOnce(ctx, body)
+		if err == nil {
+			return parsed, raw, nil
+		}
+		if !isTransientStatus(status) || attempt >= maxRetries {
+			return chatResponse{}, raw, err
+		}
+
+		delay := backoffDelay(attempt, retryAfter)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return chatResponse{}, raw, fmt.Errorf("llmclient: %w (last error: %v)", ctx.Err(), err)
+		case <-timer.C:
+		}
+	}
+}
+
+// postChatOnce performs a single attempt. status is the HTTP status code
+// (0 on a transport error); retryAfter is the parsed Retry-After header
+// (0 if absent or unparseable). These let the caller decide whether to
+// retry and how long to wait.
+func (c *Client) postChatOnce(ctx context.Context, body []byte) (chatResponse, json.RawMessage, int, time.Duration, error) {
 	url := c.BaseURL + "/chat/completions"
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return chatResponse{}, nil, fmt.Errorf("llmclient: build request: %w", err)
+		return chatResponse{}, nil, 0, 0, fmt.Errorf("llmclient: build request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	if c.APIKey != "" {
@@ -295,21 +365,75 @@ func (c *Client) postChat(ctx context.Context, body []byte) (chatResponse, json.
 	}
 	resp, err := c.httpClient().Do(httpReq)
 	if err != nil {
-		return chatResponse{}, nil, fmt.Errorf("llmclient: POST %s: %w", url, err)
+		// Transport error (connection refused, reset, timeout). status 0 is
+		// treated as transient so a flaky backend gets retried.
+		return chatResponse{}, nil, 0, 0, fmt.Errorf("llmclient: POST %s: %w", url, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if resp.StatusCode >= 400 {
-		return chatResponse{}, raw, fmt.Errorf("llmclient: HTTP %d: %s", resp.StatusCode, tail(string(raw), 200))
+		ra := parseRetryAfter(resp.Header.Get("Retry-After"))
+		return chatResponse{}, raw, resp.StatusCode, ra,
+			fmt.Errorf("llmclient: HTTP %d: %s", resp.StatusCode, tail(string(raw), 200))
 	}
 	var parsed chatResponse
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return chatResponse{}, raw, fmt.Errorf("llmclient: parse response: %w (body: %s)", err, tail(string(raw), 200))
+		return chatResponse{}, raw, resp.StatusCode, 0,
+			fmt.Errorf("llmclient: parse response: %w (body: %s)", err, tail(string(raw), 200))
 	}
 	if len(parsed.Choices) == 0 {
-		return parsed, raw, errors.New("llmclient: backend returned zero choices")
+		return parsed, raw, resp.StatusCode, 0, errors.New("llmclient: backend returned zero choices")
 	}
-	return parsed, raw, nil
+	return parsed, raw, resp.StatusCode, 0, nil
+}
+
+// isTransientStatus reports whether a failed attempt is worth retrying.
+// status 0 = transport error (retry); 429 = rate limited (retry); any 5xx
+// = backend hiccup (retry). Everything else (other 4xx, parse/zero-choices
+// with a 2xx status) is a hard failure.
+func isTransientStatus(status int) bool {
+	return status == 0 || status == http.StatusTooManyRequests || status >= 500
+}
+
+// backoffDelay computes the wait before the next attempt. Base grows
+// exponentially (retryBaseDelay << attempt), is capped at retryMaxBackoff,
+// then full-jittered to 0..cap so concurrent clients don't synchronise. A
+// server-supplied Retry-After wins outright (clamped to retryMaxBackoff).
+func backoffDelay(attempt int, retryAfter time.Duration) time.Duration {
+	if retryAfter > 0 {
+		if retryAfter > retryMaxBackoff {
+			return retryMaxBackoff
+		}
+		return retryAfter
+	}
+	d := retryBaseDelay << attempt
+	if d > retryMaxBackoff || d <= 0 {
+		d = retryMaxBackoff
+	}
+	// Full jitter: uniform random in [0, d]. rand's default source is fine
+	// here — we want decorrelation, not crypto-grade randomness.
+	return time.Duration(rand.Int63n(int64(d) + 1))
+}
+
+// parseRetryAfter handles the two RFC 7231 forms: delta-seconds (an integer)
+// and an HTTP-date. Returns 0 when absent or unparseable.
+func parseRetryAfter(v string) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		if secs < 0 {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
 }
 
 // assembleMessages builds the wire-format []Message from a ChatRequest.

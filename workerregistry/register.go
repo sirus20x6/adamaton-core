@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand"
 	"runtime"
 	"sync"
 	"time"
@@ -227,6 +228,23 @@ func registerImpl(ctx context.Context, pool *pgxpool.Pool, opts RegisterOptions)
 // tick onward it reports the busy percentage over the elapsed period.
 func heartbeatLoop(ctx context.Context, pool *pgxpool.Pool, id string, period time.Duration, logger *logrus.Logger, done chan struct{}) {
 	defer close(done)
+
+	// Per-worker phase jitter. A fleet that boots together (rolling deploy,
+	// power-on) would otherwise tick in lockstep and slam evo.workers with
+	// every heartbeat landing in the same instant. A one-time random startup
+	// delay in [0, period) spreads the phase so writes arrive smeared across
+	// the period instead of as a thundering herd. The cadence afterwards is
+	// still exactly `period` via the ticker below.
+	if jitter := heartbeatJitter(period); jitter > 0 {
+		t := time.NewTimer(jitter)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
+
 	ticker := time.NewTicker(period)
 	defer ticker.Stop()
 	// Each tick gets a tight timeout so a hung DB connection can't pile
@@ -272,6 +290,18 @@ func heartbeatLoop(ctx context.Context, pool *pgxpool.Pool, id string, period ti
 			}
 		}
 	}
+}
+
+// heartbeatJitter returns a one-time startup delay in [0, period) used to
+// decorrelate the heartbeat phase across a fleet of workers. Returns 0 for a
+// non-positive period so a degenerate config can't block boot. Full jitter
+// (uniform over the whole period) maximises phase spread; the default
+// math/rand source is sufficient — we want decorrelation, not unpredictability.
+func heartbeatJitter(period time.Duration) time.Duration {
+	if period <= 0 {
+		return 0
+	}
+	return time.Duration(rand.Int63n(int64(period)))
 }
 
 // closeImpl cancels the heartbeat goroutine, waits up to 2 s for it to
