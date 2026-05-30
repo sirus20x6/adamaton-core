@@ -54,7 +54,7 @@ type Session struct {
 // the bespoke type r2g/internal/llm.Message currently defines, so existing
 // callers' marshalling code keeps working.
 type Message struct {
-	Role    string `json:"role"`    // system | user | assistant
+	Role    string `json:"role"` // system | user | assistant
 	Content string `json:"content"`
 }
 
@@ -116,6 +116,36 @@ type ChatResponse struct {
 	Model        string // wire name returned by the backend
 	Raw          json.RawMessage
 }
+
+// StreamChunk is one delta delivered by Client.CompleteStream as the
+// backend streams an SSE response. Delta is the incremental text for this
+// chunk (the choices[0].delta.content fragment, or the reasoning fragment
+// when content is empty). Done is true on the synthetic final chunk emitted
+// after the stream terminates (either an explicit "[DONE]" sentinel or a
+// finish_reason); on the final chunk Delta is empty and the cumulative text
+// plus any usage figures are carried on the ChatResponse returned by
+// CompleteStream, not here.
+type StreamChunk struct {
+	// Delta is the incremental text for this chunk. Empty on the final
+	// (Done) chunk.
+	Delta string
+	// Reasoning reports whether this delta came from the reasoning channel
+	// (qwen3 CoT) rather than the content channel. Callers that render
+	// thinking separately can branch on it; most can ignore it.
+	Reasoning bool
+	// Done marks the terminal chunk. After a Done chunk no further chunks
+	// are delivered.
+	Done bool
+	// FinishReason is the backend's finish_reason, populated on the Done
+	// chunk when the stream carried one (e.g. "stop", "length").
+	FinishReason string
+}
+
+// StreamHandler receives each StreamChunk in order as the response streams.
+// Returning a non-nil error aborts the stream early; CompleteStream returns
+// that error wrapped. The handler is always called from CompleteStream's
+// own goroutine (the caller's), never concurrently, so it needs no locking.
+type StreamHandler func(StreamChunk) error
 
 // ExternalTrace records a trace for a subprocess-shaped agent invocation
 // (opencode/codex/gemini-cli) where llmclient never sees the HTTP body.

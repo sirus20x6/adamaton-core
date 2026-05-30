@@ -106,6 +106,107 @@ func (c *Client) EmbedPassage(ctx context.Context, texts []string) ([][]float32,
 	return c.embed(ctx, texts, "document")
 }
 
+type rerankReq struct {
+	Model     string   `json:"model,omitempty"`
+	Query     string   `json:"query"`
+	Documents []string `json:"documents"`
+	TopN      int      `json:"top_n,omitempty"`
+}
+
+// rerankRespItem mirrors the deepresearch sidecar's /v1/rerank result
+// shape (Jina/Cohere-compatible): each item carries the original document
+// index and a float relevance score. The response is NOT guaranteed to be
+// in input order — it may be sorted by score — so callers must reorder by
+// Index.
+type rerankRespItem struct {
+	Index          int     `json:"index"`
+	RelevanceScore float64 `json:"relevance_score"`
+}
+
+type rerankResp struct {
+	Results []rerankRespItem `json:"results"`
+}
+
+// RerankResult pairs a document's original index with its relevance score,
+// in the caller's original document order (Rerank reorders by Index before
+// returning). Score is the sidecar's raw relevance score; higher is more
+// relevant. The cross-encoder is not calibrated to any fixed range, so
+// treat scores as ordinal, not absolute.
+type RerankResult struct {
+	Index int
+	Score float64
+}
+
+// Rerank scores each document against the query using the deepresearch
+// sidecar's /v1/rerank cross-encoder endpoint. It returns one RerankResult
+// per input document, in the SAME order as the documents slice (the
+// sidecar's response, which may be score-sorted, is reordered by index
+// before returning). Returns nil + nil when the client is disabled, and
+// nil + nil when documents is empty.
+func (c *Client) Rerank(ctx context.Context, query string, documents []string) ([]RerankResult, error) {
+	if !c.Enabled() {
+		return nil, nil
+	}
+	if len(documents) == 0 {
+		return nil, nil
+	}
+
+	body, err := json.Marshal(rerankReq{
+		Model:     c.Model,
+		Query:     query,
+		Documents: documents,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("octen: rerank marshal: %w", err)
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, embedTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost,
+		c.BaseURL+"/v1/rerank", bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("octen: rerank build req: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("octen: rerank do: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		return nil, fmt.Errorf("octen: rerank HTTP %d: %s", resp.StatusCode, tail(string(respBody), 200))
+	}
+
+	var parsed rerankResp
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		return nil, fmt.Errorf("octen: rerank decode: %w", err)
+	}
+	if len(parsed.Results) != len(documents) {
+		return nil, fmt.Errorf("octen: rerank got %d results for %d documents",
+			len(parsed.Results), len(documents))
+	}
+
+	// Reorder by index so output[i] corresponds to documents[i] regardless
+	// of whether the sidecar sorted by score.
+	out := make([]RerankResult, len(documents))
+	seen := make([]bool, len(documents))
+	for _, item := range parsed.Results {
+		if item.Index < 0 || item.Index >= len(out) {
+			return nil, fmt.Errorf("octen: rerank index %d out of range", item.Index)
+		}
+		if seen[item.Index] {
+			return nil, fmt.Errorf("octen: rerank duplicate index %d", item.Index)
+		}
+		seen[item.Index] = true
+		out[item.Index] = RerankResult{Index: item.Index, Score: item.RelevanceScore}
+	}
+	return out, nil
+}
+
 func (c *Client) embed(ctx context.Context, inputs []string, inputType string) ([][]float32, error) {
 	body, err := json.Marshal(embedReq{
 		Model:     c.Model,

@@ -388,8 +388,10 @@ func TestAADBoundToRowIdentity(t *testing.T) {
 // concatenation.
 //
 // Old encoding: "id1|foo|bar|baz" matches both
-//   (id="id1", name="foo|bar", type="baz") and
-//   (id="id1", name="foo",     type="bar|baz").
+//
+//	(id="id1", name="foo|bar", type="baz") and
+//	(id="id1", name="foo",     type="bar|baz").
+//
 // An attacker who can write rows with controlled names/types could
 // construct the colliding pair and swap encrypted_data between them.
 // With length prefixes, the two AADs differ (4+3, 4+7, 4+3 bytes vs
@@ -711,13 +713,15 @@ func TestKeyVersionSkewEmitsVersionSkewLabel(t *testing.T) {
 
 	metrics.CredentialDecrypt.Reset()
 
-	// Forge a non-current key_version on the row at the DB level.
+	// Forge a key_version with no key in the ring at the DB level. The
+	// store's write version is defaultKeyVersion (1); version 99 is not in
+	// the ring, so GetDecrypted reports version_skew rather than fail.
 	pool := tamperPool(t, dsn)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := pool.Exec(ctx,
 		`UPDATE creds.credentials SET key_version = $1 WHERE id = $2`,
-		currentKeyVersion+1, cred.ID,
+		s.WriteVersion()+98, cred.ID,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -772,5 +776,137 @@ func TestConcurrentCreatesNoLockErrors(t *testing.T) {
 	}
 	if len(creds) != goroutines {
 		t.Fatalf("expected %d credentials after concurrent Creates, got %d", goroutines, len(creds))
+	}
+}
+
+// TestRotateRowsReEncryptsToWriteVersion is the end-to-end key-rotation
+// integration test. It writes credentials under v1, then stands up a
+// "rotating" Store sharing the same database but with a two-key ring (v1
+// decrypt-only + v2 write) and writeVersion=2, runs RotateRows, and asserts
+// every row is re-encrypted to v2 and still decrypts to the original
+// plaintext. Requires Docker (real Postgres) like the rest of store_test.go.
+func TestRotateRowsReEncryptsToWriteVersion(t *testing.T) {
+	dsn := freshTestDSN(t)
+	setTestKey(t)
+	v1Store, err := NewStore(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v1Store.Close()
+
+	// Seed two credentials under v1.
+	c1, err := v1Store.Create("rot-a", "apiKey", `{"k":"aaa"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := v1Store.Create("rot-b", "oauth2", `{"k":"bbb"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v1Store.WriteVersion() != 1 {
+		t.Fatalf("expected initial write version 1, got %d", v1Store.WriteVersion())
+	}
+
+	// Build a rotating store: same pool, ring carries the original v1 key
+	// (reused from v1Store so v1 rows decrypt) plus a fresh v2 write key.
+	v2aead, err := decodeAEADKey("test", randKeyB64(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotating := &Store{
+		pool:         v1Store.pool,
+		ring:         keyRing{1: v1Store.ring[1], 2: v2aead},
+		writeVersion: 2,
+		logger:       v1Store.logger,
+	}
+
+	n, err := rotating.RotateRows()
+	if err != nil {
+		t.Fatalf("RotateRows: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("rotated %d rows, want 2", n)
+	}
+
+	// Every row should now be on key_version 2.
+	pool := tamperPool(t, dsn)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var remaining int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM creds.credentials WHERE key_version <> 2`).Scan(&remaining); err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	pool.Close()
+	if remaining != 0 {
+		t.Fatalf("%d rows still not on v2 after rotation", remaining)
+	}
+
+	// And the rotating store still decrypts them to the original plaintext.
+	for id, want := range map[string]string{c1.ID: `{"k":"aaa"}`, c2.ID: `{"k":"bbb"}`} {
+		_, pt, err := rotating.GetDecrypted(id)
+		if err != nil {
+			t.Fatalf("GetDecrypted(%s) after rotation: %v", id, err)
+		}
+		if pt != want {
+			t.Errorf("GetDecrypted(%s)=%q want %q", id, pt, want)
+		}
+	}
+
+	// A second rotation pass is a no-op (everything already on v2).
+	n2, err := rotating.RotateRows()
+	if err != nil {
+		t.Fatalf("second RotateRows: %v", err)
+	}
+	if n2 != 0 {
+		t.Fatalf("second pass rotated %d rows, want 0", n2)
+	}
+}
+
+// TestRotateRowsSkipsUndecryptable verifies RotateRows reports (and does not
+// silently drop) rows whose original key is absent from the ring.
+func TestRotateRowsSkipsUndecryptable(t *testing.T) {
+	dsn := freshTestDSN(t)
+	setTestKey(t)
+	store, err := NewStore(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	cred, err := store.Create("rot-orphan", "apiKey", `{"k":"ccc"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Forge a key_version (7) that the ring doesn't hold.
+	pool := tamperPool(t, dsn)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := pool.Exec(ctx,
+		`UPDATE creds.credentials SET key_version = 7 WHERE id = $1`, cred.ID); err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	pool.Close()
+
+	// Promote a v2 write key; ring lacks v7, so the row can't be rotated.
+	v2aead, err := decodeAEADKey("test", randKeyB64(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotating := &Store{
+		pool:         store.pool,
+		ring:         keyRing{1: store.ring[1], 2: v2aead},
+		writeVersion: 2,
+		logger:       store.logger,
+	}
+	n, err := rotating.RotateRows()
+	if err == nil {
+		t.Fatal("expected an error reporting the undecryptable row")
+	}
+	if n != 0 {
+		t.Fatalf("rotated %d rows, want 0 (the only row was undecryptable)", n)
 	}
 }

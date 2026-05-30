@@ -1,6 +1,7 @@
 package llmclient
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -169,6 +170,174 @@ func (c *Client) Complete(ctx context.Context, req ChatRequest) (ChatResponse, e
 
 	resp.TraceID = c.enqueueTrace(req, text, resp.InputTokens, resp.OutputTokens, resp.LatencyMs)
 	return resp, nil
+}
+
+// CompleteStream is the streaming counterpart to Complete. It opens an SSE
+// chat-completions request (stream:true) and invokes handler once per delta
+// as tokens arrive, then returns a fully-assembled ChatResponse with the
+// concatenated text, token counts (when the backend sends a final usage
+// chunk), and a freshly-enqueued trace row — identical bookkeeping to
+// Complete, so a streaming caller still shows up in evo.llm_traces.
+//
+// The non-streaming Complete API is untouched; callers opt into streaming
+// explicitly. handler may be nil, in which case CompleteStream still drains
+// the stream and returns the assembled response (useful for "stream to
+// reduce TTFB but only act on the final text").
+//
+// Unlike postChat, CompleteStream does NOT retry: a stream that fails partway
+// has already delivered partial deltas to the handler, so silently restarting
+// would double-emit. Transient setup failures (before the first byte) surface
+// as a plain error the caller can choose to retry at a higher level.
+func (c *Client) CompleteStream(ctx context.Context, req ChatRequest, handler StreamHandler) (ChatResponse, error) {
+	if c.BaseURL == "" {
+		return ChatResponse{}, errors.New("llmclient: BaseURL required")
+	}
+	if c.Model == "" {
+		return ChatResponse{}, errors.New("llmclient: Model required")
+	}
+
+	messages := assembleMessages(req)
+	if len(messages) == 0 {
+		return ChatResponse{}, errors.New("llmclient: empty messages after assembly")
+	}
+
+	body, err := buildRequestBodyStream(c.Model, messages, req.Opts, true)
+	if err != nil {
+		return ChatResponse{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return ChatResponse{}, fmt.Errorf("llmclient: %w", err)
+	}
+
+	start := time.Now()
+	text, inTok, outTok, err := c.streamChat(ctx, body, handler)
+	latency := time.Since(start)
+	if err != nil {
+		return ChatResponse{}, err
+	}
+
+	resp := ChatResponse{
+		Text:         text,
+		InputTokens:  inTok,
+		OutputTokens: outTok,
+		LatencyMs:    int(latency.Milliseconds()),
+		Model:        c.Model,
+	}
+	resp.TraceID = c.enqueueTrace(req, text, inTok, outTok, resp.LatencyMs)
+	return resp, nil
+}
+
+// streamSSEChunk is the per-line SSE payload shape for a streaming
+// chat-completions response. delta.content carries the incremental text;
+// delta.reasoning carries qwen3 CoT fragments when content is empty. usage
+// (when present, typically only on the final chunk with include_usage) gives
+// the token totals.
+type streamSSEChunk struct {
+	Choices []struct {
+		Delta struct {
+			Content   string `json:"content"`
+			Reasoning string `json:"reasoning"`
+		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+	Usage *struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+	} `json:"usage"`
+}
+
+// streamChat performs a single streaming attempt, parsing the SSE body line
+// by line. It returns the concatenated text and token counts. handler (when
+// non-nil) is invoked per delta and a Done chunk at the end; a handler error
+// aborts the stream. No retry — see CompleteStream's contract.
+func (c *Client) streamChat(ctx context.Context, body []byte, handler StreamHandler) (string, int, int, error) {
+	url := c.BaseURL + "/chat/completions"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return "", 0, 0, fmt.Errorf("llmclient: build request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "text/event-stream")
+	if c.APIKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+
+	resp, err := c.httpClient().Do(httpReq)
+	if err != nil {
+		return "", 0, 0, fmt.Errorf("llmclient: POST %s: %w", url, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		return "", 0, 0, fmt.Errorf("llmclient: HTTP %d: %s", resp.StatusCode, tail(string(raw), 200))
+	}
+
+	var (
+		buf           strings.Builder
+		inTok, outTok int
+		finishReason  string
+	)
+	scanner := bufio.NewScanner(resp.Body)
+	// SSE data lines can be large (a whole JSON chunk); raise the cap well
+	// above bufio's 64KB default so a big delta line isn't truncated.
+	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data:") {
+			// Skip SSE comments, event: lines, and blank separators.
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "" {
+			continue
+		}
+		if data == "[DONE]" {
+			break
+		}
+		var chunk streamSSEChunk
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			return buf.String(), inTok, outTok,
+				fmt.Errorf("llmclient: stream parse: %w (chunk: %s)", err, tail(data, 200))
+		}
+		if chunk.Usage != nil {
+			inTok = chunk.Usage.PromptTokens
+			outTok = chunk.Usage.CompletionTokens
+		}
+		if len(chunk.Choices) == 0 {
+			continue
+		}
+		ch := chunk.Choices[0]
+		if ch.FinishReason != "" {
+			finishReason = ch.FinishReason
+		}
+		delta := ch.Delta.Content
+		isReasoning := false
+		if delta == "" && ch.Delta.Reasoning != "" {
+			delta = ch.Delta.Reasoning
+			isReasoning = true
+		}
+		if delta == "" {
+			continue
+		}
+		buf.WriteString(delta)
+		if handler != nil {
+			if herr := handler(StreamChunk{Delta: delta, Reasoning: isReasoning}); herr != nil {
+				return buf.String(), inTok, outTok,
+					fmt.Errorf("llmclient: stream handler aborted: %w", herr)
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return buf.String(), inTok, outTok, fmt.Errorf("llmclient: stream read: %w", err)
+	}
+	if handler != nil {
+		if herr := handler(StreamChunk{Done: true, FinishReason: finishReason}); herr != nil {
+			return buf.String(), inTok, outTok,
+				fmt.Errorf("llmclient: stream handler aborted on done: %w", herr)
+		}
+	}
+	return buf.String(), inTok, outTok, nil
 }
 
 // CompleteText is the drop-in shim for r2g/internal/llm.Client.Complete.
@@ -518,10 +687,25 @@ func serializeMessagesForTrace(msgs []Message) string {
 }
 
 func buildRequestBody(model string, messages []Message, opts CompletionOptions) ([]byte, error) {
+	return buildRequestBodyStream(model, messages, opts, false)
+}
+
+// buildRequestBodyStream is buildRequestBody with an explicit stream flag.
+// When stream is true the OpenAI-compatible backend returns an SSE byte
+// stream of "data: {json}\n\n" chunks instead of one JSON object. All other
+// option handling (temperature, guided_json, no-think) is identical so the
+// streaming and non-streaming wire bodies differ only in the stream field.
+func buildRequestBodyStream(model string, messages []Message, opts CompletionOptions, stream bool) ([]byte, error) {
 	req := map[string]any{
 		"model":    model,
 		"messages": messages,
-		"stream":   false,
+		"stream":   stream,
+	}
+	if stream {
+		// Ask OpenAI-compatible backends (vLLM, llama-server) to include a
+		// usage object on the final SSE chunk so CompleteStream can report
+		// token counts without a second non-streaming call.
+		req["stream_options"] = map[string]any{"include_usage": true}
 	}
 	if opts.Temperature != nil {
 		req["temperature"] = *opts.Temperature
