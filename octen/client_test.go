@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 
@@ -238,6 +239,130 @@ func TestClient_EmbedQuery_DimMismatchRejected(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "768") || !strings.Contains(err.Error(), "1024") {
 		t.Errorf("error should report got=768 want=1024, got %v", err)
+	}
+}
+
+// rerankServer stands in for the deepresearch sidecar's /v1/rerank
+// cross-encoder. It scores each document by length (longer = more relevant,
+// a deterministic stand-in for a real model) and — crucially — returns the
+// results SORTED BY SCORE DESCENDING, not in input order, so the client's
+// reorder-by-index logic is actually exercised. A query containing "boom"
+// triggers a 500.
+func rerankServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/rerank", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model     string   `json:"model"`
+			Query     string   `json:"query"`
+			Documents []string `json:"documents"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad req: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if strings.Contains(req.Query, "boom") {
+			http.Error(w, "synthetic rerank failure", http.StatusInternalServerError)
+			return
+		}
+		type item struct {
+			Index          int     `json:"index"`
+			RelevanceScore float64 `json:"relevance_score"`
+		}
+		results := make([]item, len(req.Documents))
+		for i, d := range req.Documents {
+			results[i] = item{Index: i, RelevanceScore: float64(len(d))}
+		}
+		// Sort descending by score so the response order != input order.
+		sort.Slice(results, func(a, b int) bool {
+			return results[a].RelevanceScore > results[b].RelevanceScore
+		})
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestClient_Rerank_ReordersByIndex(t *testing.T) {
+	srv := rerankServer(t)
+	c := NewClient(srv.URL, "octen-test", silentLogger(t))
+	docs := []string{"short", "a much longer document here", "mid len"}
+	res, err := c.Rerank(context.Background(), "find the relevant one", docs)
+	if err != nil {
+		t.Fatalf("Rerank: %v", err)
+	}
+	if len(res) != len(docs) {
+		t.Fatalf("got %d results, want %d", len(res), len(docs))
+	}
+	// Despite the server returning score-sorted results, output[i] must
+	// correspond to docs[i] (score == len(docs[i])).
+	for i, d := range docs {
+		if res[i].Index != i {
+			t.Errorf("res[%d].Index=%d, want %d (reorder-by-index failed)", i, res[i].Index, i)
+		}
+		if res[i].Score != float64(len(d)) {
+			t.Errorf("res[%d].Score=%v, want %v", i, res[i].Score, float64(len(d)))
+		}
+	}
+}
+
+func TestClient_Rerank_Disabled(t *testing.T) {
+	c := NewClient("", "", silentLogger(t))
+	res, err := c.Rerank(context.Background(), "q", []string{"a", "b"})
+	if err != nil {
+		t.Errorf("disabled Rerank should not error, got %v", err)
+	}
+	if res != nil {
+		t.Errorf("disabled Rerank should return nil, got %v", res)
+	}
+}
+
+func TestClient_Rerank_EmptyDocs(t *testing.T) {
+	srv := rerankServer(t)
+	c := NewClient(srv.URL, "octen-test", silentLogger(t))
+	res, err := c.Rerank(context.Background(), "q", nil)
+	if err != nil {
+		t.Errorf("empty docs should not error, got %v", err)
+	}
+	if res != nil {
+		t.Errorf("empty docs should return nil, got %v", res)
+	}
+}
+
+func TestClient_Rerank_HTTPError(t *testing.T) {
+	srv := rerankServer(t)
+	c := NewClient(srv.URL, "octen-test", silentLogger(t))
+	_, err := c.Rerank(context.Background(), "this boom should 500", []string{"a"})
+	if err == nil {
+		t.Fatal("expected HTTP error for 'boom' query")
+	}
+	if !strings.Contains(err.Error(), "HTTP 500") {
+		t.Errorf("expected HTTP 500 in error, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "synthetic rerank failure") {
+		t.Errorf("expected body tail in error, got %v", err)
+	}
+}
+
+func TestClient_Rerank_CountMismatchRejected(t *testing.T) {
+	// Sidecar returns fewer results than documents — the client must reject
+	// rather than silently produce a short score slice.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/rerank", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"results": []map[string]any{{"index": 0, "relevance_score": 1.0}},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := NewClient(srv.URL, "octen-test", silentLogger(t))
+	_, err := c.Rerank(context.Background(), "q", []string{"a", "b", "c"})
+	if err == nil {
+		t.Fatal("expected count-mismatch error")
+	}
+	if !strings.Contains(err.Error(), "1 results for 3 documents") {
+		t.Errorf("expected count mismatch detail, got %v", err)
 	}
 }
 

@@ -2,6 +2,9 @@ package providers
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/sirus20x6/adamaton-core/p2p/types"
@@ -106,6 +109,89 @@ func TestBGEHonestFallbackRerank(t *testing.T) {
 	}
 	if len(scores) == 0 {
 		t.Fatal("expected at least one rerank score")
+	}
+}
+
+// TestBGEHonestRealRerankViaOcten wires BGEHonest to a fake /v1/rerank
+// sidecar and asserts the receipt carries one quantized int32 score per
+// document, in document order, derived from the sidecar's float scores.
+func TestBGEHonestRealRerankViaOcten(t *testing.T) {
+	// Fake sidecar: scores each document by its length, returned in REVERSE
+	// (score-sorted) order so the octen client's reorder-by-index is what
+	// makes the receipt come out document-ordered.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/rerank" {
+			http.Error(w, "wrong path", http.StatusNotFound)
+			return
+		}
+		var req struct {
+			Query     string   `json:"query"`
+			Documents []string `json:"documents"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		type item struct {
+			Index          int     `json:"index"`
+			RelevanceScore float64 `json:"relevance_score"`
+		}
+		results := make([]item, len(req.Documents))
+		for i, d := range req.Documents {
+			results[len(req.Documents)-1-i] = item{Index: i, RelevanceScore: float64(len(d))}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	defer srv.Close()
+
+	p, err := NewBGEHonest(context.Background(), types.PrecisionFP32, BGEConfig{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.IsRealBackend() {
+		t.Fatal("expected real backend with BaseURL set")
+	}
+
+	docs := []string{"a", "bbbb", "cc"}
+	payload, err := json.Marshal(RerankPayload{Query: "q", Documents: docs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := makeEmbeddingJob("rr-real", payload)
+	job.Category = types.JobRerank
+
+	r, err := p.Run(job)
+	if err != nil {
+		t.Fatalf("Run rerank: %v", err)
+	}
+	scores, err := DeserializeRerankScores(r.Output)
+	if err != nil {
+		t.Fatalf("DeserializeRerankScores: %v", err)
+	}
+	if len(scores) != len(docs) {
+		t.Fatalf("got %d scores, want %d", len(scores), len(docs))
+	}
+	for i, d := range docs {
+		want := quantizeRerankScore(float64(len(d)))
+		if scores[i] != want {
+			t.Errorf("scores[%d]=%d, want %d (doc=%q)", i, scores[i], want, d)
+		}
+	}
+}
+
+// TestBGEHonestRealRerankBadPayload asserts a non-JSON rerank payload is
+// rejected in real-backend mode rather than silently mis-scored.
+func TestBGEHonestRealRerankBadPayload(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": []any{}})
+	}))
+	defer srv.Close()
+
+	p, err := NewBGEHonest(context.Background(), types.PrecisionFP32, BGEConfig{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := makeEmbeddingJob("rr-bad", []byte("not json"))
+	job.Category = types.JobRerank
+	if _, err := p.Run(job); err == nil {
+		t.Fatal("expected error for non-JSON rerank payload")
 	}
 }
 

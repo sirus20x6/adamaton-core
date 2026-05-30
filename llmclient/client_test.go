@@ -396,3 +396,172 @@ func TestAssembleMessagesOrder(t *testing.T) {
 		t.Errorf("msgs[1]=%v want (user,U)", msgs[1])
 	}
 }
+
+// sseStreamServer emits an OpenAI-style SSE chat-completions stream: one
+// data: line per delta, a final usage chunk, then a [DONE] sentinel. It
+// asserts the request body carried stream:true so the streaming path is
+// actually taken.
+func sseStreamServer(t *testing.T, deltas []string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			http.Error(w, "wrong path: "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if stream, _ := body["stream"].(bool); !stream {
+			http.Error(w, "expected stream:true", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		for _, d := range deltas {
+			chunk := map[string]any{
+				"choices": []map[string]any{{
+					"delta": map[string]any{"content": d},
+				}},
+			}
+			b, _ := json.Marshal(chunk)
+			fmt.Fprintf(w, "data: %s\n\n", b)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		// Final chunk: finish_reason + usage (include_usage path).
+		final := map[string]any{
+			"choices": []map[string]any{{
+				"delta":         map[string]any{},
+				"finish_reason": "stop",
+			}},
+			"usage": map[string]int{"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18},
+		}
+		fb, _ := json.Marshal(final)
+		fmt.Fprintf(w, "data: %s\n\n", fb)
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+}
+
+func TestCompleteStreamAssemblesDeltas(t *testing.T) {
+	deltas := []string{"Hello", ", ", "stream", "ing", "!"}
+	srv := sseStreamServer(t, deltas)
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "test-key", "qwen3.6-27b-base")
+
+	var got []string
+	var sawDone bool
+	resp, err := c.CompleteStream(context.Background(), ChatRequest{User: "go"}, func(ch StreamChunk) error {
+		if ch.Done {
+			sawDone = true
+			if ch.FinishReason != "stop" {
+				t.Errorf("done chunk FinishReason=%q want stop", ch.FinishReason)
+			}
+			return nil
+		}
+		got = append(got, ch.Delta)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("CompleteStream: %v", err)
+	}
+	if strings.Join(got, "") != strings.Join(deltas, "") {
+		t.Errorf("streamed deltas=%q want %q", got, deltas)
+	}
+	if resp.Text != "Hello, streaming!" {
+		t.Errorf("assembled Text=%q want %q", resp.Text, "Hello, streaming!")
+	}
+	if !sawDone {
+		t.Error("handler never received a Done chunk")
+	}
+	if resp.InputTokens != 11 || resp.OutputTokens != 7 {
+		t.Errorf("usage=(%d,%d) want (11,7)", resp.InputTokens, resp.OutputTokens)
+	}
+	if resp.TraceID == uuid.Nil {
+		t.Error("TraceID should be non-nil so callers can chain")
+	}
+}
+
+func TestCompleteStreamNilHandler(t *testing.T) {
+	srv := sseStreamServer(t, []string{"a", "b", "c"})
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "m")
+	resp, err := c.CompleteStream(context.Background(), ChatRequest{User: "go"}, nil)
+	if err != nil {
+		t.Fatalf("CompleteStream(nil handler): %v", err)
+	}
+	if resp.Text != "abc" {
+		t.Errorf("Text=%q want abc", resp.Text)
+	}
+}
+
+func TestCompleteStreamHandlerAbort(t *testing.T) {
+	srv := sseStreamServer(t, []string{"one", "two", "three"})
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "m")
+	abortErr := fmt.Errorf("caller bailed")
+	_, err := c.CompleteStream(context.Background(), ChatRequest{User: "go"}, func(ch StreamChunk) error {
+		if ch.Delta == "two" {
+			return abortErr
+		}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("expected abort error from handler")
+	}
+	if !strings.Contains(err.Error(), "caller bailed") {
+		t.Errorf("error should wrap handler error, got %v", err)
+	}
+}
+
+func TestCompleteStreamHTTPError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "model not loaded", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "m")
+	_, err := c.CompleteStream(context.Background(), ChatRequest{User: "go"}, nil)
+	if err == nil {
+		t.Fatal("expected HTTP error")
+	}
+	if !strings.Contains(err.Error(), "HTTP 503") || !strings.Contains(err.Error(), "model not loaded") {
+		t.Errorf("error should carry status + body, got %v", err)
+	}
+}
+
+func TestCompleteStreamReasoningDelta(t *testing.T) {
+	// When content is empty but reasoning is present (qwen3 CoT), the delta
+	// comes from the reasoning channel and Reasoning is flagged.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk := map[string]any{
+			"choices": []map[string]any{{
+				"delta": map[string]any{"content": "", "reasoning": "thinking..."},
+			}},
+		}
+		b, _ := json.Marshal(chunk)
+		fmt.Fprintf(w, "data: %s\n\n", b)
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "", "m")
+	var reasoningSeen bool
+	resp, err := c.CompleteStream(context.Background(), ChatRequest{User: "go"}, func(ch StreamChunk) error {
+		if !ch.Done && ch.Reasoning {
+			reasoningSeen = true
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("CompleteStream: %v", err)
+	}
+	if !reasoningSeen {
+		t.Error("expected a reasoning-flagged delta")
+	}
+	if resp.Text != "thinking..." {
+		t.Errorf("Text=%q want thinking...", resp.Text)
+	}
+}

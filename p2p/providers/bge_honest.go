@@ -2,7 +2,9 @@ package providers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -11,6 +13,41 @@ import (
 	"github.com/sirus20x6/adamaton-core/p2p/iface"
 	"github.com/sirus20x6/adamaton-core/p2p/types"
 )
+
+// rerankScoreScale fixes the float→int32 quantization for rerank scores on
+// the wire. The serde wire format carries int32 scores (the audit engine
+// compares element-for-element), but the octen cross-encoder emits float
+// relevance scores. Multiplying by this scale and rounding preserves ~6
+// significant decimal digits of ordering signal while keeping the score
+// well inside int32 range for any sane relevance value. Honest providers
+// MUST agree on this constant so two independent runs serialize bit-equal
+// scores for the same sidecar output.
+const rerankScoreScale = 1e6
+
+// RerankPayload is the JSON contract for a rerank job's Payload. A rerank
+// Job carries a single query plus the candidate documents to score; the
+// provider returns one int32 score per document, in document order, via
+// SerializeRerankScores. The HonestMock placeholder predates this schema
+// (it emitted a single hash-derived score); BGEHonest is the first provider
+// to honour the real shape.
+type RerankPayload struct {
+	Query     string   `json:"query"`
+	Documents []string `json:"documents"`
+}
+
+// quantizeRerankScore maps a float relevance score to the int32 wire form
+// used by SerializeRerankScores, clamping to int32 bounds so a pathological
+// sidecar value can't wrap around.
+func quantizeRerankScore(f float64) int32 {
+	scaled := math.Round(f * rerankScoreScale)
+	if scaled > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if scaled < math.MinInt32 {
+		return math.MinInt32
+	}
+	return int32(scaled)
+}
 
 // Static interface assertion.
 var _ iface.ComputeProvider = (*BGEHonest)(nil)
@@ -39,10 +76,11 @@ var _ iface.ComputeProvider = (*BGEHonest)(nil)
 // thread p.Precision through to the octen call. Surfaced separately; do
 // not modify octen from within the foundation work.
 //
-// TODO(v1+): the rerank path is a placeholder (delegates to HonestMock's
-// rerank shape). The deepresearch sidecar exposes a separate /v1/rerank
-// endpoint that octen does not yet wrap; wiring that into BGEHonest is
-// follow-up work.
+// Rerank: in real-backend mode rerank jobs are scored against the
+// deepresearch sidecar's /v1/rerank cross-encoder via octen.Rerank (the
+// job Payload is a JSON RerankPayload of query + documents). When no real
+// backend is configured the rerank path falls back to HonestMock's
+// placeholder scoring, same as the embedding path.
 type BGEHonest struct {
 	Precision types.Precision
 	Model     string
@@ -122,15 +160,16 @@ func (p *BGEHonest) Quote(job types.Job) (types.Money, bool) {
 }
 
 // Run executes the job. In real-backend mode it calls octen.EmbedQuery with
-// the payload as UTF-8 text. In fallback mode it delegates to HonestMock.
-// Rerank jobs always fall back in v0 — see the package TODO.
+// the payload as UTF-8 text (embedding jobs) or octen.Rerank with the
+// RerankPayload-decoded payload (rerank jobs). In fallback mode — or for
+// rerank jobs when no real backend is configured — it delegates to
+// HonestMock.
 func (p *BGEHonest) Run(job types.Job) (types.JobReceipt, error) {
-	if job.Category == types.JobRerank {
-		// v0: no rerank wiring through octen yet — see TODO above.
-		return p.fallback.Run(job)
-	}
 	if !p.IsRealBackend() {
 		return p.fallback.Run(job)
+	}
+	if job.Category == types.JobRerank {
+		return p.runRerank(job)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), p.embedTimeout)
@@ -153,6 +192,44 @@ func (p *BGEHonest) Run(job types.Job) (types.JobReceipt, error) {
 		JobID:  job.ID,
 		Worker: job.Worker,
 		Output: SerializeEmbedding(vec),
+		DoneAt: time.Now(),
+	}, nil
+}
+
+// runRerank handles a rerank job against the real octen sidecar. The job's
+// Payload is a JSON-encoded RerankPayload (query + documents); the receipt's
+// Output is the SerializeRerankScores wire form, one int32 score per
+// document in document order. Scores are quantized from the sidecar's float
+// relevance scores via quantizeRerankScore so the int32 wire contract holds.
+func (p *BGEHonest) runRerank(job types.Job) (types.JobReceipt, error) {
+	var payload RerankPayload
+	if err := json.Unmarshal(job.Payload, &payload); err != nil {
+		return types.JobReceipt{}, fmt.Errorf("bge_honest: rerank payload: %w", err)
+	}
+	if len(payload.Documents) == 0 {
+		return types.JobReceipt{}, fmt.Errorf("bge_honest: rerank payload has no documents")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), p.embedTimeout)
+	defer cancel()
+
+	results, err := p.embedder.Rerank(ctx, payload.Query, payload.Documents)
+	if err != nil {
+		return types.JobReceipt{}, fmt.Errorf("bge_honest: octen rerank: %w", err)
+	}
+	if len(results) != len(payload.Documents) {
+		return types.JobReceipt{}, fmt.Errorf("bge_honest: octen rerank returned %d scores, want %d",
+			len(results), len(payload.Documents))
+	}
+
+	scores := make([]int32, len(results))
+	for i, r := range results {
+		scores[i] = quantizeRerankScore(r.Score)
+	}
+	return types.JobReceipt{
+		JobID:  job.ID,
+		Worker: job.Worker,
+		Output: SerializeRerankScores(scores),
 		DoneAt: time.Now(),
 	}, nil
 }

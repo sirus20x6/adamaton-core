@@ -25,10 +25,12 @@ import (
 	"embed"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,9 +47,11 @@ import (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
-// currentKeyVersion is the on-disk key version recorded with each new
-// credential row. Bumped when the operator rotates the encryption key.
-const currentKeyVersion = 1
+// defaultKeyVersion is the key version assumed when the operator does not
+// set CREDENTIAL_ENCRYPTION_KEY_VERSION. The original (pre-rotation) schema
+// hard-coded version 1, so a deployment that never rotates keeps writing
+// version 1 and this stays backward-compatible.
+const defaultKeyVersion = 1
 
 // currentCipherSuite is the on-disk cipher identifier recorded with each
 // new credential row. Currently only AES-256-GCM is implemented.
@@ -90,7 +94,16 @@ type Credential struct {
 type Store struct {
 	pool *pgxpool.Pool
 	mu   sync.RWMutex
-	gcm  cipher.AEAD
+	// ring is the versioned AEAD key ring. New rows are encrypted under
+	// writeVersion's AEAD; any row whose key_version is present in the ring
+	// can be decrypted. This is what makes a key rotation a two-phase
+	// operation: stand up the new key as writeVersion while keeping the old
+	// key in the ring for decrypt-only, re-encrypt existing rows via
+	// RotateTo, then retire the old key from the ring.
+	ring keyRing
+	// writeVersion is the key version stamped onto every newly written or
+	// updated row. It MUST exist in ring.
+	writeVersion int
 	// logger is used for operator-facing diagnostics (decrypt failures, CRUD
 	// audit). It is NEVER used to log decrypted values, only credential IDs
 	// and metadata. Defaults to logrus.StandardLogger() when nil — see
@@ -119,79 +132,151 @@ func (s *Store) SetLogger(l *logrus.Logger) {
 	s.logger = l
 }
 
-// Process-wide AEAD cache. The encryption key is read from the environment
-// exactly once per process: subsequent NewStore calls reuse the AEAD
-// without re-reading the env var. This is what makes two-store deployments
-// work — the first NewStore unsets CREDENTIAL_ENCRYPTION_KEY, so without
-// caching the second NewStore would have nothing to read.
+// keyRing maps an on-disk key_version to the AEAD that encrypts/decrypts
+// rows stamped with that version. A credential written under version V can
+// only be decrypted if V is present in the ring, so an operator mid-rotation
+// keeps BOTH the old and new key in the ring until every row has been
+// re-encrypted to the new version.
+type keyRing map[int]cipher.AEAD
+
+// Process-wide key-ring cache. The keys are read from the environment
+// exactly once per process: subsequent NewStore calls reuse the ring
+// without re-reading the env vars. This is what makes two-store deployments
+// work — the first NewStore unsets the key env vars, so without caching the
+// second NewStore would have nothing to read.
 var (
-	cipherOnce sync.Once
-	cipherInst cipher.AEAD
-	cipherErr  error
+	ringOnce         sync.Once
+	ringInst         keyRing
+	ringWriteVersion int
+	ringErr          error
 )
 
-// loadCipher reads CREDENTIAL_ENCRYPTION_KEY (once per process), validates
-// it, constructs the AEAD, zeroizes the key buffer, and unsets the env
-// var.
-//
-// AES.NewCipher copies the key into its own internal state, so zeroizing
-// the caller-side buffer after that point is safe and removes the key
-// from the process's heap.
-func loadCipher() (cipher.AEAD, error) {
-	cipherOnce.Do(func() {
-		keyStr := strings.TrimSpace(os.Getenv("CREDENTIAL_ENCRYPTION_KEY"))
-		if keyStr == "" {
-			cipherErr = errors.New("CREDENTIAL_ENCRYPTION_KEY is required (32 bytes, base64-encoded)")
-			return
-		}
+// envCurrentKey is the active write key. Its version is envKeyVersion
+// (default 1). REQUIRED.
+const envCurrentKey = "CREDENTIAL_ENCRYPTION_KEY"
 
-		key, err := base64.StdEncoding.DecodeString(keyStr)
-		if err != nil {
-			cipherErr = errors.New("CREDENTIAL_ENCRYPTION_KEY must be valid base64")
-			_ = os.Unsetenv("CREDENTIAL_ENCRYPTION_KEY")
-			return
-		}
-		if len(key) != 32 {
-			cipherErr = fmt.Errorf("CREDENTIAL_ENCRYPTION_KEY must decode to 32 bytes (got %d)", len(key))
-			_ = os.Unsetenv("CREDENTIAL_ENCRYPTION_KEY")
-			return
-		}
+// envKeyVersion is the version stamped onto rows written with envCurrentKey.
+// Optional; defaults to defaultKeyVersion (1). Bumped by the operator when a
+// new key is promoted to the write key during rotation.
+const envKeyVersion = "CREDENTIAL_ENCRYPTION_KEY_VERSION"
 
-		block, err := aes.NewCipher(key)
-		// Zeroize the caller-side key buffer regardless of NewCipher's
-		// outcome. aes.NewCipher copies the key internally on success,
-		// so this is safe.
+// envOldKeys carries decrypt-only keys for prior versions during a rotation,
+// as a JSON object of {"<version>": "<base64-32-byte-key>"}. Optional. A
+// version listed here that collides with envKeyVersion is an error — the
+// write key must be unambiguous.
+const envOldKeys = "CREDENTIAL_ENCRYPTION_KEYS_OLD"
+
+// decodeAEADKey decodes a base64 32-byte key string into an AES-256-GCM
+// AEAD, zeroizing the decoded key buffer afterwards (aes.NewCipher copies
+// the key into its own state, so the caller-side buffer can be wiped).
+func decodeAEADKey(envName, keyStr string) (cipher.AEAD, error) {
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(keyStr))
+	if err != nil {
+		return nil, fmt.Errorf("%s must be valid base64", envName)
+	}
+	if len(key) != 32 {
 		for i := range key {
 			key[i] = 0
 		}
-		// Unset immediately so subsequent process inspection
-		// (/proc/<pid>/environ, crash dumps, log scrubbers that print
-		// env) cannot recover the key.
-		_ = os.Unsetenv("CREDENTIAL_ENCRYPTION_KEY")
-		if err != nil {
-			cipherErr = err
+		return nil, fmt.Errorf("%s must decode to 32 bytes (got %d)", envName, len(key))
+	}
+	block, err := aes.NewCipher(key)
+	for i := range key {
+		key[i] = 0
+	}
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+// loadKeyRing reads CREDENTIAL_ENCRYPTION_KEY (+ optional version and
+// old-key env vars) once per process, builds the versioned AEAD ring,
+// determines the write version, and unsets every key env var so they can't
+// be recovered from /proc/<pid>/environ or a crash dump.
+func loadKeyRing() (keyRing, int, error) {
+	ringOnce.Do(func() {
+		// Snapshot then unset every key env var up front so an early return
+		// on error still scrubs them.
+		curStr := strings.TrimSpace(os.Getenv(envCurrentKey))
+		verStr := strings.TrimSpace(os.Getenv(envKeyVersion))
+		oldStr := strings.TrimSpace(os.Getenv(envOldKeys))
+		_ = os.Unsetenv(envCurrentKey)
+		_ = os.Unsetenv(envKeyVersion)
+		_ = os.Unsetenv(envOldKeys)
+
+		if curStr == "" {
+			ringErr = fmt.Errorf("%s is required (32 bytes, base64-encoded)", envCurrentKey)
 			return
 		}
 
-		cipherInst, cipherErr = cipher.NewGCM(block)
+		writeVersion := defaultKeyVersion
+		if verStr != "" {
+			v, err := strconv.Atoi(verStr)
+			if err != nil || v < 1 {
+				ringErr = fmt.Errorf("%s must be a positive integer (got %q)", envKeyVersion, verStr)
+				return
+			}
+			writeVersion = v
+		}
+
+		ring := make(keyRing)
+
+		// Decrypt-only old keys first, so a write-version collision below is
+		// reported clearly.
+		if oldStr != "" {
+			var raw map[string]string
+			if err := json.Unmarshal([]byte(oldStr), &raw); err != nil {
+				ringErr = fmt.Errorf("%s must be a JSON object of {\"version\":\"base64key\"}: %w", envOldKeys, err)
+				return
+			}
+			for vStr, keyB64 := range raw {
+				v, err := strconv.Atoi(vStr)
+				if err != nil || v < 1 {
+					ringErr = fmt.Errorf("%s has invalid version key %q", envOldKeys, vStr)
+					return
+				}
+				if v == writeVersion {
+					ringErr = fmt.Errorf("%s version %d collides with the write key version; the write key must come from %s only", envOldKeys, v, envCurrentKey)
+					return
+				}
+				aead, err := decodeAEADKey(envOldKeys+"["+vStr+"]", keyB64)
+				if err != nil {
+					ringErr = err
+					return
+				}
+				ring[v] = aead
+			}
+		}
+
+		aead, err := decodeAEADKey(envCurrentKey, curStr)
+		if err != nil {
+			ringErr = err
+			return
+		}
+		ring[writeVersion] = aead
+
+		ringInst = ring
+		ringWriteVersion = writeVersion
 	})
-	return cipherInst, cipherErr
+	return ringInst, ringWriteVersion, ringErr
 }
 
 // ResetCipherCacheForTest is exported for use by external test packages.
 // Do not call from production code.
 //
-// The credential store reads CREDENTIAL_ENCRYPTION_KEY exactly once per
-// process (via sync.Once) and then unsets the env var. Tests that need
-// to validate a fresh initialization path — missing key, malformed key,
-// wrong length, or a different key per test — must reset the
-// package-level cache before installing a new env value, otherwise
-// loadCipher will return the previously cached AEAD/error and ignore
-// the new key entirely.
+// The credential store reads the key env vars exactly once per process
+// (via sync.Once) and then unsets them. Tests that need to validate a fresh
+// initialization path — missing key, malformed key, wrong length, a
+// different key per test, or a different key-ring configuration — must reset
+// the package-level cache before installing new env values, otherwise
+// loadKeyRing will return the previously cached ring and ignore the new
+// environment entirely.
 func ResetCipherCacheForTest() {
-	cipherOnce = sync.Once{}
-	cipherInst = nil
-	cipherErr = nil
+	ringOnce = sync.Once{}
+	ringInst = nil
+	ringWriteVersion = 0
+	ringErr = nil
 }
 
 // NewStore opens a credential store at the given postgres DSN. The
@@ -221,7 +306,7 @@ func NewStoreWithLogger(dsn string, logger *logrus.Logger) (*Store, error) {
 	if dsn == "" {
 		return nil, errors.New("credentialstore.NewStoreWithLogger: DSN required")
 	}
-	gcm, err := loadCipher()
+	ring, writeVersion, err := loadKeyRing()
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +323,7 @@ func NewStoreWithLogger(dsn string, logger *logrus.Logger) (*Store, error) {
 		return nil, fmt.Errorf("credentialstore.NewStoreWithLogger: migrate: %w", err)
 	}
 
-	return &Store{pool: pool, gcm: gcm, logger: logger}, nil
+	return &Store{pool: pool, ring: ring, writeVersion: writeVersion, logger: logger}, nil
 }
 
 // aad builds the additional-authenticated-data buffer for a credential
@@ -264,8 +349,17 @@ func aad(id, name, credType string) []byte {
 	return buf.Bytes()
 }
 
-// encrypt seals plaintext with a fresh random nonce and the supplied
-// AAD, and returns the base64-encoded (nonce || ciphertext || tag) blob.
+// aeadFor returns the AEAD for the given key version from the ring, or
+// false if no key for that version is loaded.
+func (s *Store) aeadFor(version int) (cipher.AEAD, bool) {
+	aead, ok := s.ring[version]
+	return aead, ok
+}
+
+// encrypt seals plaintext with a fresh random nonce and the supplied AAD
+// under the store's current write-version key, returning the base64-encoded
+// (nonce || ciphertext || tag) blob. The caller persists s.writeVersion in
+// the row's key_version column alongside this blob.
 //
 // AES-GCM has a per-key safety limit of ~2^32 messages before
 // nonce-collision probability becomes non-negligible. A credential vault
@@ -273,27 +367,42 @@ func aad(id, name, credType string) []byte {
 // reuse this store at very high write rates, rotate the key well below
 // 2^32 writes.
 func (s *Store) encrypt(plaintext, additional []byte) (string, error) {
-	nonce := make([]byte, s.gcm.NonceSize())
+	gcm, ok := s.aeadFor(s.writeVersion)
+	if !ok {
+		// Should be impossible: loadKeyRing guarantees writeVersion is in
+		// the ring. Guard anyway so a future refactor can't silently write
+		// undecryptable rows.
+		return "", fmt.Errorf("credentialstore: no key for write version %d", s.writeVersion)
+	}
+	nonce := make([]byte, gcm.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return "", err
 	}
-	ciphertext := s.gcm.Seal(nonce, nonce, plaintext, additional)
+	ciphertext := gcm.Seal(nonce, nonce, plaintext, additional)
 	return base64.StdEncoding.EncodeToString(ciphertext), nil
 }
 
-// decrypt opens the base64 blob produced by encrypt with the same AAD.
-// All failures collapse into ErrCredentialUnavailable so error messages
-// do not leak which step (base64 decode, length check, AEAD tag) failed.
-func (s *Store) decrypt(encoded string, additional []byte) ([]byte, error) {
+// decryptVersion opens the base64 blob produced by encrypt with the same
+// AAD, using the key for the supplied key version. All failures collapse
+// into ErrCredentialUnavailable so error messages do not leak which step
+// (unknown version, base64 decode, length check, AEAD tag) failed.
+func (s *Store) decryptVersion(encoded string, version int, additional []byte) ([]byte, error) {
+	gcm, ok := s.aeadFor(version)
+	if !ok {
+		// No key loaded for this row's version — treat as unavailable. This
+		// is the "rotated past and retired the old key" case, distinct from
+		// a tamper.
+		return nil, ErrCredentialUnavailable
+	}
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return nil, ErrCredentialUnavailable
 	}
-	nonceSize := s.gcm.NonceSize()
+	nonceSize := gcm.NonceSize()
 	if len(data) < nonceSize {
 		return nil, ErrCredentialUnavailable
 	}
-	plaintext, err := s.gcm.Open(nil, data[:nonceSize], data[nonceSize:], additional)
+	plaintext, err := gcm.Open(nil, data[:nonceSize], data[nonceSize:], additional)
 	if err != nil {
 		return nil, ErrCredentialUnavailable
 	}
@@ -330,7 +439,7 @@ func (s *Store) Create(name, credType, dataJSON string) (*Credential, error) {
 			(id, name, type, encrypted_data, key_version, cipher_suite, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		cred.ID, cred.Name, cred.Type, encrypted,
-		currentKeyVersion, currentCipherSuite,
+		s.writeVersion, currentCipherSuite,
 		now, now,
 	); err != nil {
 		return nil, err
@@ -378,7 +487,7 @@ func (s *Store) Update(id, dataJSON string) error {
 			cipher_suite   = $3,
 			updated_at     = $4
 		WHERE id = $5`,
-		encrypted, currentKeyVersion, currentCipherSuite, time.Now().UTC(), id)
+		encrypted, s.writeVersion, currentCipherSuite, time.Now().UTC(), id)
 	if err != nil {
 		return err
 	}
@@ -437,15 +546,14 @@ func (s *Store) GetDecrypted(id string) (*Credential, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
 	defer cancel()
 
-	// TODO(key-rotation): we read key_version here and assert it equals
-	// currentKeyVersion. When key rotation lands, this read becomes the
-	// dispatch point for selecting the correct AEAD from a versioned
-	// key ring; a credential encrypted under v1 would be decrypted with
-	// the v1 key even after the active key has been bumped to v2.
-	// Until then, a row with an unexpected key_version is treated as
-	// unavailable rather than silently attempted with the current key
-	// (which would either decrypt-correctly-by-coincidence or surface a
-	// misleading error).
+	// The row's key_version selects which AEAD from the versioned key ring
+	// decrypts it. A credential encrypted under v1 is decrypted with the v1
+	// key even after the active write key has been promoted to v2 — as long
+	// as the v1 key is still present in the ring (operators keep it there,
+	// via CREDENTIAL_ENCRYPTION_KEYS_OLD, until every row has been
+	// re-encrypted to the new version with RotateTo). A row whose version is
+	// NOT in the ring (the old key was retired before its rows were rotated)
+	// is reported as version_skew rather than a tamper.
 	var (
 		c          Credential
 		encrypted  string
@@ -469,27 +577,25 @@ func (s *Store) GetDecrypted(id string) (*Credential, string, error) {
 	c.CreatedAt = c.CreatedAt.UTC()
 	c.UpdatedAt = c.UpdatedAt.UTC()
 
-	if keyVersion != currentKeyVersion {
-		// This row was encrypted under a different key version. It's
-		// not an active-tampering signal — the data is intact, just
-		// encrypted with the wrong key from this process's point of
-		// view (e.g. mid-rotation or a rotation that left rows behind).
-		// Emit a distinct "version_skew" result label so operators can
-		// tell the rotation case apart from the genuine "fail" case
-		// (AAD/tag/base64).
+	if _, ok := s.aeadFor(keyVersion); !ok {
+		// No key loaded for this row's version. The data is intact, just
+		// encrypted under a key this process doesn't hold (e.g. the old key
+		// was retired before its rows were re-encrypted). Emit a distinct
+		// "version_skew" result label so operators can tell the rotation
+		// case apart from the genuine "fail" case (AAD/tag/base64).
 		metrics.CredentialDecrypt.WithLabelValues("version_skew").Inc()
 		s.loggerOrDefault().WithFields(logrus.Fields{
 			"cred_id":         id,
 			"row_key_version": keyVersion,
-			"current_key_ver": currentKeyVersion,
-		}).Warn("credential decrypt failed: key version mismatch")
+			"write_key_ver":   s.writeVersion,
+		}).Warn("credential decrypt failed: no key for row's key version")
 		return nil, "", ErrCredentialUnavailable
 	}
 
-	plaintext, err := s.decrypt(encrypted, aad(c.ID, c.Name, c.Type))
+	plaintext, err := s.decryptVersion(encrypted, keyVersion, aad(c.ID, c.Name, c.Type))
 	if err != nil {
 		// Crypto detail is intentionally NOT included: the err returned
-		// by s.decrypt is already collapsed to ErrCredentialUnavailable
+		// by s.decryptVersion is already collapsed to ErrCredentialUnavailable
 		// so it would not reveal which step failed even if we logged
 		// it. Operators who need to debug a real production issue have
 		// the cred_id and the metric counter to work with.
@@ -525,6 +631,108 @@ func (s *Store) Delete(id string) error {
 	}
 	s.loggerOrDefault().WithField("cred_id", id).Info("credential deleted")
 	return nil
+}
+
+// WriteVersion reports the key version newly written/updated rows are
+// stamped with. Operators use it to confirm a rotation promoted the new key
+// before calling RotateRows.
+func (s *Store) WriteVersion() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.writeVersion
+}
+
+// RotateRows re-encrypts every credential whose key_version differs from the
+// store's current write version, decrypting each with its original key (from
+// the ring) and re-sealing it under the write key. This is phase 2 of a key
+// rotation: after promoting the new key to the write version (with the old
+// key kept in CREDENTIAL_ENCRYPTION_KEYS_OLD for decrypt), call RotateRows to
+// migrate existing ciphertext forward; once it returns with no remaining
+// stragglers the operator can retire the old key from the ring.
+//
+// It returns the number of rows re-encrypted. A row whose original key is no
+// longer in the ring is skipped and reported via the error (rotation cannot
+// re-encrypt what it cannot decrypt) — the successfully rotated rows are
+// still committed. The AAD is unchanged by rotation since (id, name, type)
+// don't change, so the re-seal binds to the same row identity.
+func (s *Store) RotateRows() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
+	defer cancel()
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, name, type, encrypted_data, key_version
+		FROM creds.credentials
+		WHERE key_version <> $1`, s.writeVersion)
+	if err != nil {
+		return 0, err
+	}
+
+	type pending struct {
+		id, name, credType string
+		plaintext          []byte
+	}
+	var (
+		toRewrite []pending
+		skipped   []string
+	)
+	for rows.Next() {
+		var (
+			id, name, credType, encrypted string
+			keyVersion                    int
+		)
+		if err := rows.Scan(&id, &name, &credType, &encrypted, &keyVersion); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		plaintext, derr := s.decryptVersion(encrypted, keyVersion, aad(id, name, credType))
+		if derr != nil {
+			// Original key not in the ring (or tampered) — cannot rotate.
+			skipped = append(skipped, id)
+			continue
+		}
+		toRewrite = append(toRewrite, pending{id: id, name: name, credType: credType, plaintext: plaintext})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	rotated := 0
+	for _, p := range toRewrite {
+		reEnc, eerr := s.encrypt(p.plaintext, aad(p.id, p.name, p.credType))
+		// Wipe the plaintext as soon as we've re-sealed it.
+		for i := range p.plaintext {
+			p.plaintext[i] = 0
+		}
+		if eerr != nil {
+			return rotated, fmt.Errorf("credentialstore.RotateRows: re-encrypt %s: %w", p.id, eerr)
+		}
+		ct, uerr := s.pool.Exec(ctx, `
+			UPDATE creds.credentials
+			SET encrypted_data = $1, key_version = $2, cipher_suite = $3, updated_at = $4
+			WHERE id = $5`,
+			reEnc, s.writeVersion, currentCipherSuite, time.Now().UTC(), p.id)
+		if uerr != nil {
+			return rotated, fmt.Errorf("credentialstore.RotateRows: update %s: %w", p.id, uerr)
+		}
+		if ct.RowsAffected() == 1 {
+			rotated++
+		}
+	}
+
+	s.loggerOrDefault().WithFields(logrus.Fields{
+		"rotated":       rotated,
+		"skipped":       len(skipped),
+		"write_version": s.writeVersion,
+	}).Info("credential key rotation pass complete")
+
+	if len(skipped) > 0 {
+		return rotated, fmt.Errorf("credentialstore.RotateRows: %d row(s) could not be decrypted (key missing from ring); rotated %d", len(skipped), rotated)
+	}
+	return rotated, nil
 }
 
 // Close releases the underlying pool.
