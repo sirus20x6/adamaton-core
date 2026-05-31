@@ -52,7 +52,9 @@ type OpencodeServer struct {
 	mu        sync.Mutex
 	cmd       *exec.Cmd
 	cancel    context.CancelFunc
+	exitCh    chan error // delivers the current child's exit; set in spawn under mu
 	ready     atomic.Bool
+	attached  atomic.Bool // true when piggybacking on a foreign healthy server we didn't spawn
 	stopped   atomic.Bool
 	startOnce sync.Once
 	wg        sync.WaitGroup
@@ -132,6 +134,22 @@ func (s *OpencodeServer) startOnce_inner(bootCtx context.Context, bootTimeout ti
 	if _, err := os.Stat(s.binary); err != nil {
 		return fmt.Errorf("opencode binary not found: %w", err)
 	}
+	// If a healthy opencode already owns the port, attach to it instead of
+	// spawning a competitor. Multiple delegator-mcp instances pointed at the
+	// same fixed port would otherwise each spawn `opencode serve`, lose the
+	// bind race with EADDRINUSE, and crash-loop — and because waitReady's
+	// health check is answered by the *other* server, the supervisor mistakes
+	// the dead child for "ready" and never backs off. Each dead process leaks
+	// a ~4MB native renderer .so into $TMPDIR, which adds up to hundreds of
+	// GB/day in tmpfs.
+	if s.probeHealth(bootCtx) {
+		s.attached.Store(true)
+		s.ready.Store(true)
+		s.logger.WithField("port", s.port).Info("opencode serve already healthy; attaching instead of spawning")
+		s.wg.Add(1)
+		go s.supervise()
+		return nil
+	}
 	// Spawn under the supervisor context so the process outlives bootCtx.
 	if err := s.spawn(s.superCtx); err != nil {
 		return err
@@ -158,24 +176,47 @@ func (s *OpencodeServer) supervise() {
 		if s.stopped.Load() {
 			return
 		}
-		s.mu.Lock()
-		cmd := s.cmd
-		s.mu.Unlock()
-		if cmd == nil {
-			return
-		}
-		err := cmd.Wait()
-		if s.stopped.Load() {
-			return
+
+		// Phase 1: wait for whatever we're tracking to go away.
+		if s.attached.Load() {
+			// Piggybacking on a foreign healthy server — poll until it dies.
+			if !s.sleep(2 * time.Second) {
+				return
+			}
+			if s.probeHealth(s.superCtx) {
+				continue
+			}
+			s.logger.WithField("port", s.port).Warn("attached opencode serve disappeared; taking over")
+		} else {
+			s.mu.Lock()
+			exit := s.exitCh
+			s.mu.Unlock()
+			if exit == nil {
+				return
+			}
+			select {
+			case <-s.superCtx.Done():
+				return
+			case <-exit:
+			}
+			if s.stopped.Load() {
+				return
+			}
+			s.logger.Warn("opencode serve exited; restarting")
 		}
 		s.ready.Store(false)
-		s.logger.WithError(err).Warn("opencode serve exited; restarting")
-		select {
-		case <-s.superCtx.Done():
-			return
-		case <-time.After(backoff):
+
+		// Phase 2: bring it back up. If another instance now owns the port,
+		// attach rather than fight for the bind (the loop that caused the
+		// tmpfs .so leak). Otherwise spawn our own after backoff.
+		if s.probeHealth(s.superCtx) {
+			s.attached.Store(true)
+			s.ready.Store(true)
+			backoff = time.Second
+			s.logger.WithField("port", s.port).Info("opencode serve already healthy; attaching")
+			continue
 		}
-		if s.stopped.Load() {
+		if !s.sleep(backoff) {
 			return
 		}
 		if spawnErr := s.spawn(s.superCtx); spawnErr != nil {
@@ -192,6 +233,17 @@ func (s *OpencodeServer) supervise() {
 		s.ready.Store(true)
 		backoff = time.Second
 		s.logger.Info("opencode serve respawned and ready")
+	}
+}
+
+// sleep waits for d or until Stop()/superCtx cancellation. It returns false
+// when the supervisor should exit.
+func (s *OpencodeServer) sleep(d time.Duration) bool {
+	select {
+	case <-s.superCtx.Done():
+		return false
+	case <-time.After(d):
+		return !s.stopped.Load()
 	}
 }
 
@@ -220,16 +272,31 @@ func (s *OpencodeServer) spawn(parent context.Context) error {
 		cancel()
 		return fmt.Errorf("spawn opencode serve: %w", err)
 	}
+	// One goroutine owns Wait(); its result is delivered on a buffered channel
+	// so both waitReady (boot) and supervise can observe the child's exit
+	// without racing on Wait(). Buffered so the send never blocks if nobody
+	// is listening.
+	exit := make(chan error, 1)
+	go func() { exit <- cmd.Wait() }()
 	s.cmd = cmd
 	s.cancel = cancel
+	s.exitCh = exit
+	s.attached.Store(false)
 	s.logger.WithField("pid", cmd.Process.Pid).WithField("port", s.port).Info("opencode serve spawned")
 	return nil
 }
 
-// waitReady polls /global/health until it returns 200 or timeout.
+// waitReady polls /global/health until our own child is serving, the child
+// exits, or timeout. Watching the child's exit channel is what stops a
+// foreign server on the same port from masking a crashed child as "ready" —
+// the bug that drove the tmpfs .so leak. Callers only invoke waitReady after
+// confirming (via probeHealth) that the port was free before spawning, so a
+// 200 here means our child bound it.
 func (s *OpencodeServer) waitReady(ctx context.Context, timeout time.Duration) error {
+	s.mu.Lock()
+	exit := s.exitCh
+	s.mu.Unlock()
 	deadline := time.Now().Add(timeout)
-	url := fmt.Sprintf("http://%s:%d/global/health", s.host, s.port)
 	for {
 		if time.Now().After(deadline) {
 			return errors.New("ready timeout")
@@ -237,18 +304,35 @@ func (s *OpencodeServer) waitReady(ctx context.Context, timeout time.Duration) e
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case err := <-exit:
+			return fmt.Errorf("opencode serve exited before ready (port likely already in use): %w", err)
 		default:
 		}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		resp, err := http.DefaultClient.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == 200 {
-				return nil
-			}
+		if s.probeHealth(ctx) {
+			return nil
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+// probeHealth reports whether something answers 200 on /global/health within
+// a short timeout. It deliberately does not distinguish our child from a
+// foreign opencode — callers use it both to decide whether to attach and to
+// confirm readiness.
+func (s *OpencodeServer) probeHealth(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	url := fmt.Sprintf("http://%s:%d/global/health", s.host, s.port)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == 200
 }
 
 // killCurrent kills the spawned process (and its children) without

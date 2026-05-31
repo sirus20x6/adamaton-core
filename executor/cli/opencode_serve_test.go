@@ -282,6 +282,43 @@ func TestOpencodeServer_RealBoot(t *testing.T) {
 	}
 }
 
+// TestOpencodeServer_AttachesToExisting verifies the leak fix: when a healthy
+// opencode already owns the port, Start attaches to it instead of spawning a
+// competing subprocess that would EADDRINUSE-crashloop and leak native .so
+// files into tmpfs.
+func TestOpencodeServer_AttachesToExisting(t *testing.T) {
+	f := newFakeServeBackend(t) // /global/health answers 200
+	srv := NewOpencodeServer(OpencodeServerOpts{Binary: "/bin/sh", Logger: silentLogger()})
+	addr := strings.TrimPrefix(f.server.URL, "http://")
+	colon := strings.IndexByte(addr, ':')
+	srv.host = addr[:colon]
+	var port int
+	for i := colon + 1; i < len(addr); i++ {
+		port = port*10 + int(addr[i]-'0')
+	}
+	srv.port = port
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Start(ctx, 3*time.Second); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(srv.Stop)
+
+	if !srv.Ready() {
+		t.Fatal("expected Ready() after attaching to an existing server")
+	}
+	if !srv.attached.Load() {
+		t.Error("expected attached=true when a healthy server already owns the port")
+	}
+	srv.mu.Lock()
+	cmd := srv.cmd
+	srv.mu.Unlock()
+	if cmd != nil {
+		t.Error("must not spawn a subprocess when attaching to an existing server")
+	}
+}
+
 func silentLogger() *logrus.Logger {
 	l := logrus.New()
 	l.SetOutput(&silentWriter{})
