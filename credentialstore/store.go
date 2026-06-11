@@ -166,11 +166,18 @@ const envKeyVersion = "CREDENTIAL_ENCRYPTION_KEY_VERSION"
 // write key must be unambiguous.
 const envOldKeys = "CREDENTIAL_ENCRYPTION_KEYS_OLD"
 
+// envAllowInsecureKey opts a process into accepting the all-zeros key.
+// Dev-only escape hatch: the guard exists because an all-zeros key makes
+// every stored credential trivially decryptable, and the historical dev
+// config shipped exactly that value.
+const envAllowInsecureKey = "CREDENTIAL_ALLOW_INSECURE_KEY"
+
 // decodeAEADKey decodes a base64 32-byte key string into an AES-256-GCM
 // AEAD, zeroizing the decoded key buffer afterwards (aes.NewCipher copies
 // the key into its own state, so the caller-side buffer can be wiped).
 func decodeAEADKey(envName, keyStr string) (cipher.AEAD, error) {
-	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(keyStr))
+	keyStr = strings.TrimSpace(keyStr)
+	key, err := base64.StdEncoding.DecodeString(keyStr)
 	if err != nil {
 		return nil, fmt.Errorf("%s must be valid base64", envName)
 	}
@@ -178,7 +185,16 @@ func decodeAEADKey(envName, keyStr string) (cipher.AEAD, error) {
 		for i := range key {
 			key[i] = 0
 		}
+		// 64 hex chars happen to be valid base64 and decode to 48 bytes —
+		// the exact shape `openssl rand -hex 32` produces, which older docs
+		// recommended. Name the mistake instead of just reporting a length.
+		if len(keyStr) == 64 && isHexString(keyStr) {
+			return nil, fmt.Errorf("%s looks hex-encoded (64 hex chars); the store needs base64 — generate with: openssl rand -base64 32", envName)
+		}
 		return nil, fmt.Errorf("%s must decode to 32 bytes (got %d)", envName, len(key))
+	}
+	if allZero(key) && os.Getenv(envAllowInsecureKey) != "1" {
+		return nil, fmt.Errorf("%s is the all-zeros key, which makes every stored credential trivially decryptable; generate a real key (openssl rand -base64 32) or set %s=1 for throwaway dev data", envName, envAllowInsecureKey)
 	}
 	block, err := aes.NewCipher(key)
 	for i := range key {
@@ -188,6 +204,28 @@ func decodeAEADKey(envName, keyStr string) (cipher.AEAD, error) {
 		return nil, err
 	}
 	return cipher.NewGCM(block)
+}
+
+// allZero reports whether every byte of b is zero.
+func allZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// isHexString reports whether s consists only of hex digits.
+func isHexString(s string) bool {
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'f', r >= 'A' && r <= 'F':
+		default:
+			return false
+		}
+	}
+	return s != ""
 }
 
 // loadKeyRing reads CREDENTIAL_ENCRYPTION_KEY (+ optional version and
