@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -214,5 +215,34 @@ func TestLoadKeyRing_WrongKeyLength(t *testing.T) {
 	t.Setenv(envCurrentKey, short)
 	if _, _, err := loadKeyRing(); err == nil {
 		t.Fatal("expected length error for non-32-byte key")
+	}
+}
+
+// TestDecodeAEADKey_rejectsAllZeros: the all-zeros key is refused unless the
+// dev escape hatch is set.
+func TestDecodeAEADKey_rejectsAllZeros(t *testing.T) {
+	zeros := base64.StdEncoding.EncodeToString(make([]byte, 32))
+
+	if _, err := decodeAEADKey("test", zeros); err == nil {
+		t.Fatal("all-zeros key accepted without the dev escape hatch")
+	}
+
+	t.Setenv("CREDENTIAL_ALLOW_INSECURE_KEY", "1")
+	if _, err := decodeAEADKey("test", zeros); err != nil {
+		t.Fatalf("all-zeros key rejected despite escape hatch: %v", err)
+	}
+}
+
+// TestDecodeAEADKey_namesHexMistake: a 64-hex-char key (the `openssl rand
+// -hex 32` shape older docs recommended) gets an error naming the format
+// mistake, not just a length complaint.
+func TestDecodeAEADKey_namesHexMistake(t *testing.T) {
+	hexKey := "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+	_, err := decodeAEADKey("test", hexKey)
+	if err == nil {
+		t.Fatal("48-byte (hex-shaped) key accepted")
+	}
+	if want := "looks hex-encoded"; !strings.Contains(err.Error(), want) {
+		t.Fatalf("error %q does not mention %q", err, want)
 	}
 }
