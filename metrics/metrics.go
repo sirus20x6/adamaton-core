@@ -32,13 +32,14 @@ import (
 // HTTPRequestsTotal counts HTTP requests handled by gogents servers.
 //
 // Labels:
-//   service — short name of the server ("apiserver", "webhook", "budget-router", "api").
-//   method  — HTTP method (GET, POST, ...).
-//   path    — route path. Use the registered template (e.g. "/api/v1/workflow/trigger"),
-//             not the raw URL, to keep cardinality bounded.
-//   status  — HTTP status code as a string ("200", "503"). The string form is
-//             used so PromQL queries can match status="2xx" via regex more
-//             ergonomically than with an int label.
+//
+//	service — short name of the server ("apiserver", "webhook", "budget-router", "api").
+//	method  — HTTP method (GET, POST, ...).
+//	path    — route path. Use the registered template (e.g. "/api/v1/workflow/trigger"),
+//	          not the raw URL, to keep cardinality bounded.
+//	status  — HTTP status code as a string ("200", "503"). The string form is
+//	          used so PromQL queries can match status="2xx" via regex more
+//	          ergonomically than with an int label.
 var HTTPRequestsTotal = prometheus.NewCounterVec(
 	prometheus.CounterOpts{
 		Name: "gogents_http_requests_total",
@@ -50,11 +51,12 @@ var HTTPRequestsTotal = prometheus.NewCounterVec(
 // WorkflowsStarted counts Temporal workflow starts initiated by gogents servers.
 //
 // Labels:
-//   workflow_type — short workflow name ("PRReviewWorkflow",
-//                   "GiteaPRReviewWorkflow", "DynamicWorkflow").
-//   trigger       — what initiated the start ("api", "webhook", "cli").
-//                   This is intentionally low-cardinality — do not put a user
-//                   ID, repo, or PR number here.
+//
+//	workflow_type — short workflow name ("PRReviewWorkflow",
+//	                "GiteaPRReviewWorkflow", "DynamicWorkflow").
+//	trigger       — what initiated the start ("api", "webhook", "cli").
+//	                This is intentionally low-cardinality — do not put a user
+//	                ID, repo, or PR number here.
 var WorkflowsStarted = prometheus.NewCounterVec(
 	prometheus.CounterOpts{
 		Name: "gogents_workflows_started_total",
@@ -248,6 +250,24 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 		r.wroteHeader = true
 	}
 	return r.ResponseWriter.Write(b)
+}
+
+// Flush forwards to the underlying ResponseWriter's Flusher so streaming
+// handlers (SSE) behind this middleware can push bytes immediately.
+// Without it the wrapper hides the http.Flusher the net/http server
+// provides, and a `w.(http.Flusher)` assertion in the handler fails — which
+// silently breaks every SSE endpoint mounted under the metrics middleware.
+// No-op when the underlying writer isn't a Flusher.
+func (r *statusRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Unwrap exposes the wrapped writer to http.ResponseController, so Flush /
+// Hijack / SetWriteDeadline traverse this recorder to the real writer.
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
 }
 
 // Middleware returns a net/http middleware that increments HTTPRequestsTotal
