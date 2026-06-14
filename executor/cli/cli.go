@@ -267,19 +267,26 @@ func opencodeSpec() *AgentSpec {
 			return args
 		},
 		BuildEnv: func(_ CLIInput) map[string]string {
-			// Isolated env: opencode is a Node CLI that reads its own
-			// config from ~/.opencode and routes to a local vLLM by
-			// default, so it doesn't need an API key. PATH/HOME/LANG/TERM
-			// and XDG_CONFIG_HOME cover its config + locale needs.
-			return map[string]string{
-				"PATH":            os.Getenv("PATH"),
-				"HOME":            os.Getenv("HOME"),
-				"LANG":            os.Getenv("LANG"),
-				"TERM":            os.Getenv("TERM"),
-				"XDG_CONFIG_HOME": os.Getenv("XDG_CONFIG_HOME"),
-			}
+			return opencodeBaseEnv()
 		},
 		ParseOutput: parseJSONLAssistant("opencode"),
+	}
+}
+
+// opencodeBaseEnv is the allowlisted environment opencode needs. opencode
+// is a Node CLI that reads its own config from ~/.opencode (HOME /
+// XDG_CONFIG_HOME) and routes to a local vLLM by default, so it needs no
+// API key. Shared by the one-shot spec (BuildEnv) and the long-lived
+// `opencode serve` daemon so NEITHER inherits the parent's ambient secrets
+// (ANTHROPIC_API_KEY / POSTGRES_DSN / GITHUB_TOKEN / ...). PATH/HOME/LANG/
+// TERM/XDG_CONFIG_HOME cover its config + locale needs.
+func opencodeBaseEnv() map[string]string {
+	return map[string]string{
+		"PATH":            os.Getenv("PATH"),
+		"HOME":            os.Getenv("HOME"),
+		"LANG":            os.Getenv("LANG"),
+		"TERM":            os.Getenv("TERM"),
+		"XDG_CONFIG_HOME": os.Getenv("XDG_CONFIG_HOME"),
 	}
 }
 
@@ -435,4 +442,3 @@ func secondsToDuration(secs int) time.Duration {
 	}
 	return time.Duration(secs) * time.Second
 }
-
