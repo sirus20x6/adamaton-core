@@ -250,6 +250,21 @@ func (s *OpencodeServer) sleep(d time.Duration) bool {
 // spawn starts the subprocess and stores it in s.cmd. Caller must hold
 // no locks; spawn handles its own locking. stdout/stderr are routed
 // to /dev/null — opencode's logs are noisy and would clutter our own.
+// opencodeServeEnv is the environment for the long-lived `opencode serve`
+// daemon: the shared opencode allowlist (opencodeBaseEnv) plus the
+// autoupdate disable, as a "K=V" slice for exec.Cmd.Env. Built from the
+// allowlist rather than os.Environ() so the daemon never inherits the
+// parent's secrets.
+func opencodeServeEnv() []string {
+	env := opencodeBaseEnv()
+	env["OPENCODE_DISABLE_AUTOUPDATE"] = "1"
+	out := make([]string, 0, len(env))
+	for k, v := range env {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
 func (s *OpencodeServer) spawn(parent context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -261,11 +276,12 @@ func (s *OpencodeServer) spawn(parent context.Context) error {
 		"--log-level", "WARN",
 	)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	// Inherit a minimal environment — opencode reads its config from
-	// $HOME/.config/opencode regardless of cwd.
-	cmd.Env = append(os.Environ(),
-		"OPENCODE_DISABLE_AUTOUPDATE=1",
-	)
+	// Allowlisted env, NOT os.Environ(). This is a long-lived daemon; giving
+	// it the parent's full environment leaked the operator's secrets
+	// (ANTHROPIC_API_KEY / POSTGRES_DSN / GITHUB_TOKEN / ...) into it for its
+	// entire lifetime. opencode only needs its config dir + locale (see
+	// opencodeBaseEnv), plus the autoupdate disable.
+	cmd.Env = opencodeServeEnv()
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
