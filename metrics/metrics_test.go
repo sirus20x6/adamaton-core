@@ -256,3 +256,39 @@ func TestHandlerServesPromText(t *testing.T) {
 		t.Fatalf("metrics body missing http counter:\n%s", body)
 	}
 }
+
+// TestMiddlewarePreservesFlusher guards SSE behind the metrics middleware:
+// the statusRecorder wrapper must expose http.Flusher and forward Flush to
+// the underlying writer. Without this every streaming endpoint mounted under
+// Middleware fails its w.(http.Flusher) check.
+func TestMiddlewarePreservesFlusher(t *testing.T) {
+	var sawFlusher bool
+	h := Middleware("t", nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, sawFlusher = w.(http.Flusher)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if !sawFlusher {
+		t.Fatal("handler behind metrics middleware must see http.Flusher")
+	}
+	if !rec.Flushed {
+		t.Fatal("Flush must reach the underlying ResponseWriter")
+	}
+}
+
+// TestStatusRecorderUnwrap verifies http.ResponseController can traverse the
+// recorder to the real writer (Flush via the modern API path).
+func TestStatusRecorderUnwrap(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sr := &statusRecorder{ResponseWriter: rec}
+	if err := http.NewResponseController(sr).Flush(); err != nil {
+		t.Fatalf("ResponseController.Flush via Unwrap failed: %v", err)
+	}
+	if !rec.Flushed {
+		t.Fatal("Unwrap must let ResponseController reach the underlying writer")
+	}
+}
