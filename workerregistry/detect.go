@@ -53,12 +53,43 @@ const nodeNameEnv = "WORKER_HOSTNAME"
 // absent). A one-time warning on the fallback path makes a misconfigured
 // host visible instead of silently splitting into a second rack.
 func resolveHostname(logger *logrus.Logger) string {
-	if h := strings.TrimSpace(os.Getenv(nodeNameEnv)); h != "" {
+	host, err := os.Hostname()
+	if err != nil {
+		host = ""
+	}
+	return resolveHostnameFrom(os.Getenv(nodeNameEnv), host, logger)
+}
+
+// resolveHostnameFrom is the testable core of resolveHostname: env is the
+// raw WORKER_HOSTNAME value, sysHost the os.Hostname() result ("" on error).
+//
+// Defense-in-depth (card-1b1e93ab): when WORKER_HOSTNAME is unset and the
+// kernel hostname looks like a bare Docker container id (12 lowercase hex
+// chars — exactly what a container without compose `hostname:` gets), the
+// id must NOT become the node identity. That once turned a pi5
+// nano-research-worker into a phantom "@d7dcc2c2b164" rack for 13 days.
+// Instead we normalize to "unknown" and log at Error level so the
+// misconfiguration surfaces immediately as one loud, stable "unknown" node
+// rather than a silent random rack per container. An EXPLICIT
+// WORKER_HOSTNAME is always honoured verbatim, even if it is 12 hex chars.
+func resolveHostnameFrom(env, sysHost string, logger *logrus.Logger) string {
+	if h := strings.TrimSpace(env); h != "" {
 		return h
 	}
-	host, err := os.Hostname()
-	if err != nil || host == "" {
+	host := strings.TrimSpace(sysHost)
+	if host == "" {
 		host = "unknown"
+	}
+	if looksLikeContainerID(host) {
+		if logger != nil {
+			logger.WithField("hostname", host).Errorf(
+				"%s unset and os.Hostname() %q looks like a bare Docker container id; "+
+					"refusing to use it as the node identity (registering as \"unknown\"). "+
+					"Set %s to one value per physical host (or compose `hostname:`) — "+
+					"otherwise each container would mint a phantom rack",
+				nodeNameEnv, host, nodeNameEnv)
+		}
+		return "unknown"
 	}
 	if logger != nil {
 		logger.WithField("hostname", host).Warnf(
@@ -67,6 +98,25 @@ func resolveHostname(logger *logrus.Logger) string {
 			nodeNameEnv, nodeNameEnv)
 	}
 	return host
+}
+
+// looksLikeContainerID reports whether h is exactly 12 lowercase hex
+// characters — the shape of a truncated Docker container id, which is
+// what os.Hostname() returns inside a container that wasn't given an
+// explicit hostname. Real host names of that shape are vanishingly rare
+// and can always be pinned via WORKER_HOSTNAME. False negatives re-open
+// the phantom-rack bug; false positives are fixed by setting the env var.
+func looksLikeContainerID(h string) bool {
+	if len(h) != 12 {
+		return false
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // Detect populates a Capabilities snapshot by probing the local host.
