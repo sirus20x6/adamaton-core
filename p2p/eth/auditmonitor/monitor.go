@@ -146,16 +146,24 @@ func (m *Monitor) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("auditmonitor: bind audit: %w", err)
 	}
+	watchStart, err := eventindexer.LatestWatchStart(ctx, m.base.Client().RPC())
+	if err != nil {
+		return fmt.Errorf("auditmonitor: watch start block: %w", err)
+	}
+	watchOpts := func(runCtx context.Context) *bind.WatchOpts {
+		start := watchStart
+		return &bind.WatchOpts{Context: runCtx, Start: &start}
+	}
 
 	setups := []eventindexer.SetupFunc{
 		func(runCtx context.Context) error {
-			return m.subscribeOutcomePosted(runCtx, audit, &bind.WatchOpts{Context: runCtx})
+			return m.subscribeOutcomePosted(runCtx, audit, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribeOutcomeChallenged(runCtx, audit, &bind.WatchOpts{Context: runCtx})
+			return m.subscribeOutcomeChallenged(runCtx, audit, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribeOutcomeFinalizedChallenged(runCtx, audit, &bind.WatchOpts{Context: runCtx})
+			return m.subscribeOutcomeFinalizedChallenged(runCtx, audit, watchOpts(runCtx))
 		},
 	}
 	return m.base.Start(ctx, setups)

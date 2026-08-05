@@ -218,21 +218,29 @@ func (m *Monitor) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: bind ledger: %w", err)
 	}
+	watchStart, err := eventindexer.LatestWatchStart(ctx, m.base.Client().RPC())
+	if err != nil {
+		return fmt.Errorf("ledgermonitor: watch start block: %w", err)
+	}
+	watchOpts := func(runCtx context.Context) *bind.WatchOpts {
+		start := watchStart
+		return &bind.WatchOpts{Context: runCtx, Start: &start}
+	}
 	return m.base.Start(ctx, []eventindexer.SetupFunc{
 		func(runCtx context.Context) error {
-			return m.subscribeStakeDeposited(runCtx, ledger)
+			return m.subscribeStakeDeposited(runCtx, ledger, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribeStakeWithdrawn(runCtx, ledger)
+			return m.subscribeStakeWithdrawn(runCtx, ledger, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribeStakeLocked(runCtx, ledger)
+			return m.subscribeStakeLocked(runCtx, ledger, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribeJobSettled(runCtx, ledger)
+			return m.subscribeJobSettled(runCtx, ledger, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribeJobSlashed(runCtx, ledger)
+			return m.subscribeJobSlashed(runCtx, ledger, watchOpts(runCtx))
 		},
 	})
 }
@@ -375,9 +383,9 @@ func (m *Monitor) HealthCheck(ctx context.Context) error {
 	return m.base.HealthCheck(ctx)
 }
 
-func (m *Monitor) subscribeStakeDeposited(ctx context.Context, l *abigen.Ledger) error {
+func (m *Monitor) subscribeStakeDeposited(ctx context.Context, l *abigen.Ledger, opts *bind.WatchOpts) error {
 	sink := make(chan *abigen.LedgerStakeDeposited, 16)
-	sub, err := l.WatchStakeDeposited(&bind.WatchOpts{Context: ctx}, sink, nil)
+	sub, err := l.WatchStakeDeposited(opts, sink, nil)
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: WatchStakeDeposited: %w", err)
 	}
@@ -385,9 +393,9 @@ func (m *Monitor) subscribeStakeDeposited(ctx context.Context, l *abigen.Ledger)
 	return nil
 }
 
-func (m *Monitor) subscribeStakeWithdrawn(ctx context.Context, l *abigen.Ledger) error {
+func (m *Monitor) subscribeStakeWithdrawn(ctx context.Context, l *abigen.Ledger, opts *bind.WatchOpts) error {
 	sink := make(chan *abigen.LedgerStakeWithdrawn, 16)
-	sub, err := l.WatchStakeWithdrawn(&bind.WatchOpts{Context: ctx}, sink, nil)
+	sub, err := l.WatchStakeWithdrawn(opts, sink, nil)
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: WatchStakeWithdrawn: %w", err)
 	}
@@ -395,9 +403,9 @@ func (m *Monitor) subscribeStakeWithdrawn(ctx context.Context, l *abigen.Ledger)
 	return nil
 }
 
-func (m *Monitor) subscribeStakeLocked(ctx context.Context, l *abigen.Ledger) error {
+func (m *Monitor) subscribeStakeLocked(ctx context.Context, l *abigen.Ledger, opts *bind.WatchOpts) error {
 	sink := make(chan *abigen.LedgerStakeLocked, 16)
-	sub, err := l.WatchStakeLocked(&bind.WatchOpts{Context: ctx}, sink, nil, nil, nil)
+	sub, err := l.WatchStakeLocked(opts, sink, nil, nil, nil)
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: WatchStakeLocked: %w", err)
 	}
@@ -405,9 +413,9 @@ func (m *Monitor) subscribeStakeLocked(ctx context.Context, l *abigen.Ledger) er
 	return nil
 }
 
-func (m *Monitor) subscribeJobSettled(ctx context.Context, l *abigen.Ledger) error {
+func (m *Monitor) subscribeJobSettled(ctx context.Context, l *abigen.Ledger, opts *bind.WatchOpts) error {
 	sink := make(chan *abigen.LedgerJobSettled, 16)
-	sub, err := l.WatchJobSettled(&bind.WatchOpts{Context: ctx}, sink, nil, nil)
+	sub, err := l.WatchJobSettled(opts, sink, nil, nil)
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: WatchJobSettled: %w", err)
 	}
@@ -415,9 +423,9 @@ func (m *Monitor) subscribeJobSettled(ctx context.Context, l *abigen.Ledger) err
 	return nil
 }
 
-func (m *Monitor) subscribeJobSlashed(ctx context.Context, l *abigen.Ledger) error {
+func (m *Monitor) subscribeJobSlashed(ctx context.Context, l *abigen.Ledger, opts *bind.WatchOpts) error {
 	sink := make(chan *abigen.LedgerJobSlashed, 16)
-	sub, err := l.WatchJobSlashed(&bind.WatchOpts{Context: ctx}, sink, nil)
+	sub, err := l.WatchJobSlashed(opts, sink, nil)
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: WatchJobSlashed: %w", err)
 	}

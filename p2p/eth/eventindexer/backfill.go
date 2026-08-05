@@ -82,6 +82,22 @@ func ResolveBackfillStart(ctx context.Context, rpc blockNumberer, configuredFrom
 	return start, nil
 }
 
+// LatestWatchStart returns a conservative start block for live Watch*
+// subscriptions. A nil WatchOpts.Start can make some RPC providers treat the
+// subscription as an unbounded historical log request before switching live;
+// starting at the current head avoids provider range caps while allowing
+// idempotent duplicate handling for the head block just backfilled.
+func LatestWatchStart(ctx context.Context, rpc blockNumberer) (uint64, error) {
+	if rpc == nil {
+		return 0, fmt.Errorf("nil rpc handle")
+	}
+	head, err := blockNumberWithRetry(ctx, rpc)
+	if err != nil {
+		return 0, fmt.Errorf("eth_blockNumber: %w", err)
+	}
+	return head, nil
+}
+
 // BackfillChunks replays [fromBlock, latest] in bounded FilterOpts ranges.
 func BackfillChunks(ctx context.Context, rpc blockNumberer, fromBlock uint64, visit func(*bind.FilterOpts) error) error {
 	if rpc == nil {

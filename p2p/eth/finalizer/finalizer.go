@@ -221,13 +221,21 @@ func (f *Finalizer) Start(ctx context.Context) error {
 			return fmt.Errorf("finalizer: backfill: %w", err)
 		}
 	}
+	watchStart, err := eventindexer.LatestWatchStart(ctx, f.cfg.Client.RPC())
+	if err != nil {
+		return fmt.Errorf("finalizer: watch start block: %w", err)
+	}
+	watchOpts := func(runCtx context.Context) *bind.WatchOpts {
+		start := watchStart
+		return &bind.WatchOpts{Context: runCtx, Start: &start}
+	}
 
 	setups := []eventindexer.SetupFunc{
 		func(runCtx context.Context) error {
-			return f.subscribeOutcomePosted(runCtx, audit, &bind.WatchOpts{Context: runCtx})
+			return f.subscribeOutcomePosted(runCtx, audit, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return f.subscribeOutcomeChallenged(runCtx, audit, &bind.WatchOpts{Context: runCtx})
+			return f.subscribeOutcomeChallenged(runCtx, audit, watchOpts(runCtx))
 		},
 	}
 	return f.base.Start(ctx, setups)

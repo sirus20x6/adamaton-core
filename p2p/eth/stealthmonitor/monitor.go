@@ -135,9 +135,17 @@ func (m *Monitor) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	watchStart, err := eventindexer.LatestWatchStart(ctx, m.base.Client().RPC())
+	if err != nil {
+		return fmt.Errorf("stealthmonitor: watch start block: %w", err)
+	}
+	watchOpts := func(runCtx context.Context) *bind.WatchOpts {
+		start := watchStart
+		return &bind.WatchOpts{Context: runCtx, Start: &start}
+	}
 	setups := []eventindexer.SetupFunc{
 		func(runCtx context.Context) error {
-			return m.subscribeAnnounce(runCtx, announcer, &bind.WatchOpts{Context: runCtx})
+			return m.subscribeAnnounce(runCtx, announcer, watchOpts(runCtx))
 		},
 	}
 	return m.base.Start(ctx, setups)

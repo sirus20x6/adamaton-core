@@ -179,6 +179,16 @@ func TestResolveBackfillStart(t *testing.T) {
 	})
 }
 
+func TestLatestWatchStart(t *testing.T) {
+	got, err := LatestWatchStart(context.Background(), fakeBlockNumberer{head: 100})
+	if err != nil {
+		t.Fatalf("LatestWatchStart: %v", err)
+	}
+	if got != 100 {
+		t.Fatalf("start = %d, want 100", got)
+	}
+}
+
 func collectBackfillChunks(t *testing.T, from, head uint64) [][2]uint64 {
 	t.Helper()
 	var got [][2]uint64
