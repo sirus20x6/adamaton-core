@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 )
@@ -97,6 +98,24 @@ func TestBackfillChunks(t *testing.T) {
 			t.Fatalf("ranges = %v, want %v", got, want)
 		}
 	})
+
+	t.Run("retries transient visit error at minimum chunk", func(t *testing.T) {
+		withBackfillRetryDelay(t, time.Millisecond)
+		var calls int
+		err := BackfillChunks(context.Background(), fakeBlockNumberer{head: 20}, 10, func(*bind.FilterOpts) error {
+			calls++
+			if calls < 7 {
+				return errors.New("429 Too Many Requests: rate limit exceeded")
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("BackfillChunks: %v", err)
+		}
+		if calls != 7 {
+			t.Fatalf("calls = %d, want 7", calls)
+		}
+	})
 }
 
 func collectBackfillChunks(t *testing.T, from, head uint64) [][2]uint64 {
@@ -113,4 +132,16 @@ func collectBackfillChunks(t *testing.T, from, head uint64) [][2]uint64 {
 		t.Fatalf("BackfillChunks: %v", err)
 	}
 	return got
+}
+
+func withBackfillRetryDelay(t *testing.T, d time.Duration) {
+	t.Helper()
+	oldInitial := backfillRetryInitialDelay
+	oldMax := backfillRetryMaxDelay
+	backfillRetryInitialDelay = d
+	backfillRetryMaxDelay = d
+	t.Cleanup(func() {
+		backfillRetryInitialDelay = oldInitial
+		backfillRetryMaxDelay = oldMax
+	})
 }
