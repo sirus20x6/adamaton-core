@@ -1,0 +1,89 @@
+package eventindexer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/ethereum/go-ethereum/accounts/abi/bind"
+)
+
+type fakeBlockNumberer struct {
+	head uint64
+	err  error
+}
+
+func (f fakeBlockNumberer) BlockNumber(context.Context) (uint64, error) {
+	return f.head, f.err
+}
+
+func TestBackfillChunks(t *testing.T) {
+	t.Run("single chunk", func(t *testing.T) {
+		got := collectBackfillChunks(t, 10, 20)
+		want := [][2]uint64{{10, 20}}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("ranges = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("multiple chunks", func(t *testing.T) {
+		got := collectBackfillChunks(t, 1, DefaultBackfillChunkSize+3)
+		want := [][2]uint64{
+			{1, DefaultBackfillChunkSize},
+			{DefaultBackfillChunkSize + 1, DefaultBackfillChunkSize + 3},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("ranges = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("from after head", func(t *testing.T) {
+		got := collectBackfillChunks(t, 21, 20)
+		if len(got) != 0 {
+			t.Fatalf("ranges = %v, want none", got)
+		}
+	})
+
+	t.Run("rpc error", func(t *testing.T) {
+		errBoom := errors.New("boom")
+		err := BackfillChunks(context.Background(), fakeBlockNumberer{err: errBoom}, 1, func(*bind.FilterOpts) error {
+			t.Fatal("visit should not be called")
+			return nil
+		})
+		if !errors.Is(err, errBoom) {
+			t.Fatalf("error = %v, want wrapping %v", err, errBoom)
+		}
+	})
+
+	t.Run("visit error includes range", func(t *testing.T) {
+		errBoom := errors.New("boom")
+		err := BackfillChunks(context.Background(), fakeBlockNumberer{head: 20}, 10, func(*bind.FilterOpts) error {
+			return errBoom
+		})
+		if !errors.Is(err, errBoom) {
+			t.Fatalf("error = %v, want wrapping %v", err, errBoom)
+		}
+		if got, want := err.Error(), "blocks 10-20"; !strings.Contains(got, want) {
+			t.Fatalf("error = %q, want substring %q", got, want)
+		}
+	})
+}
+
+func collectBackfillChunks(t *testing.T, from, head uint64) [][2]uint64 {
+	t.Helper()
+	var got [][2]uint64
+	err := BackfillChunks(context.Background(), fakeBlockNumberer{head: head}, from, func(opts *bind.FilterOpts) error {
+		if opts.End == nil {
+			return fmt.Errorf("End is nil")
+		}
+		got = append(got, [2]uint64{opts.Start, *opts.End})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("BackfillChunks: %v", err)
+	}
+	return got
+}
