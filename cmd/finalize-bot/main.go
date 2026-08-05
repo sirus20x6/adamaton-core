@@ -38,6 +38,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/sirus20x6/adamaton-core/p2p/eth"
+	"github.com/sirus20x6/adamaton-core/p2p/eth/eventindexer"
 	"github.com/sirus20x6/adamaton-core/p2p/eth/finalizer"
 )
 
@@ -69,6 +70,8 @@ type resolvedConfig struct {
 	tickInterval       time.Duration
 	healthPollInterval time.Duration
 	fromBlock          uint64
+	checkpointFile     string
+	maxBackfillBlocks  uint64
 	signerKey          *ecdsa.PrivateKey
 }
 
@@ -96,6 +99,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		tickInterval       time.Duration
 		healthPollInterval time.Duration
 		fromBlock          uint64
+		checkpointFile     string
+		maxBackfillBlocks  uint64
 		keyFile            string
 		keyEnv             string
 	)
@@ -110,6 +115,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.DurationVar(&tickInterval, "tick-interval", defaultTickInterval, "interval between pending-deadline scans")
 	fs.DurationVar(&healthPollInterval, "health-poll-interval", defaultHealthPollInterval, "interval between HealthCheck calls")
 	fs.Uint64Var(&fromBlock, "from-block", 0, "if >0, replay Audit events from this block via FilterLogs before subscribing (use after restart)")
+	fs.StringVar(&checkpointFile, "checkpoint-file", "", "path to persist the next backfill block after successful chunks")
+	fs.Uint64Var(&maxBackfillBlocks, "max-backfill-blocks", 0, "maximum blocks to backfill on startup; 0 means no cap")
 	fs.StringVar(&keyFile, "key-file", "", "path to a file containing the 0x-prefixed private key for finalize() signing (exactly one of --key-file / --key-env required)")
 	fs.StringVar(&keyEnv, "key-env", "", "env var name holding the 0x-prefixed private key (alternative to --key-file)")
 
@@ -121,7 +128,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	cfg, err := resolveConfig(rpc, backfillRPC, chainID, auditAddr, ledgerAddr, federationAddr, registryAddr,
-		httpAddr, tickInterval, healthPollInterval, fromBlock, keyFile, keyEnv)
+		httpAddr, tickInterval, healthPollInterval, fromBlock, checkpointFile, maxBackfillBlocks, keyFile, keyEnv)
 	if err != nil {
 		fmt.Fprintf(stderr, "config error: %v\n", err)
 		return exitConfig
@@ -146,18 +153,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer client.Close()
 
 	backfillClient := client
-	if cfg.fromBlock > 0 && cfg.backfillRPC != cfg.rpc {
-		backfillClient, err = eth.NewClient(ctx, cfg.backfillRPC, big.NewInt(cfg.chainID), eth.ContractAddresses{
-			Registry:   cfg.registryAddress,
-			Ledger:     cfg.ledgerAddress,
-			Federation: cfg.federationAddress,
-			Audit:      cfg.auditAddress,
-		})
+	startBlock := cfg.fromBlock
+	if cfg.fromBlock > 0 || cfg.checkpointFile != "" {
+		if cfg.backfillRPC != cfg.rpc {
+			backfillClient, err = eth.NewClient(ctx, cfg.backfillRPC, big.NewInt(cfg.chainID), eth.ContractAddresses{
+				Registry:   cfg.registryAddress,
+				Ledger:     cfg.ledgerAddress,
+				Federation: cfg.federationAddress,
+				Audit:      cfg.auditAddress,
+			})
+			if err != nil {
+				logger.Printf("backfill eth client: %v", err)
+				return exitRuntime
+			}
+			defer backfillClient.Close()
+		}
+		startBlock, err = eventindexer.ResolveBackfillStart(ctx, backfillClient.RPC(), cfg.fromBlock, cfg.checkpointFile, cfg.maxBackfillBlocks)
 		if err != nil {
-			logger.Printf("backfill eth client: %v", err)
+			logger.Printf("resolve backfill start: %v", err)
 			return exitRuntime
 		}
-		defer backfillClient.Close()
 	}
 
 	finCfg := finalizer.DefaultConfig()
@@ -167,7 +182,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	finCfg.SignerKey = cfg.signerKey
 	finCfg.ChainID = big.NewInt(cfg.chainID)
 	finCfg.TickInterval = cfg.tickInterval
-	finCfg.BackfillFromBlock = cfg.fromBlock
+	finCfg.BackfillFromBlock = startBlock
 
 	fin, err := finalizer.New(finCfg)
 	if err != nil {
@@ -175,10 +190,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitRuntime
 	}
 
-	if cfg.fromBlock > 0 {
-		logger.Printf("backfill: replaying Audit events from block %d", cfg.fromBlock)
+	startCtx := eventindexer.WithBackfillCheckpoint(ctx, cfg.checkpointFile)
+	if startBlock > 0 {
+		logger.Printf("backfill: replaying Audit events from block %d", startBlock)
 	}
-	if err := fin.Start(ctx); err != nil {
+	if err := fin.Start(startCtx); err != nil {
 		logger.Printf("finalizer start: %v", err)
 		return exitRuntime
 	}
@@ -281,8 +297,8 @@ func runHealthCheck(ctx context.Context, f *finalizer.Finalizer, logger *log.Log
 
 func logStartupConfig(logger *log.Logger, cfg *resolvedConfig) {
 	signerAddr := crypto.PubkeyToAddress(cfg.signerKey.PublicKey)
-	logger.Printf("starting; rpc=%s backfill_rpc=%s chain_id=%d signer=%s http_addr=%s tick=%s health_poll=%s",
-		cfg.rpc, backfillRPCMode(cfg), cfg.chainID, signerAddr.Hex(), cfg.httpAddr, cfg.tickInterval, cfg.healthPollInterval)
+	logger.Printf("starting; rpc=%s backfill_rpc=%s chain_id=%d signer=%s http_addr=%s tick=%s health_poll=%s checkpoint_file=%s max_backfill_blocks=%d",
+		cfg.rpc, backfillRPCMode(cfg), cfg.chainID, signerAddr.Hex(), cfg.httpAddr, cfg.tickInterval, cfg.healthPollInterval, cfg.checkpointFile, cfg.maxBackfillBlocks)
 	logger.Printf("contracts: audit=%s ledger=%s federation=%s registry=%s",
 		cfg.auditAddress.Hex(),
 		addrOrDash(cfg.ledgerAddress),
@@ -315,6 +331,8 @@ func resolveConfig(
 	httpAddr string,
 	tickInterval, healthPollInterval time.Duration,
 	fromBlock uint64,
+	checkpointFile string,
+	maxBackfillBlocks uint64,
 	keyFile, keyEnv string,
 ) (*resolvedConfig, error) {
 	final := &resolvedConfig{
@@ -325,6 +343,8 @@ func resolveConfig(
 		tickInterval:       tickInterval,
 		healthPollInterval: healthPollInterval,
 		fromBlock:          fromBlock,
+		checkpointFile:     checkpointFile,
+		maxBackfillBlocks:  maxBackfillBlocks,
 	}
 	if final.rpc == "" {
 		return nil, errors.New("--rpc is required")

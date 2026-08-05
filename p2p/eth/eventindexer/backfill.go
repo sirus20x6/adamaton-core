@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +27,59 @@ var (
 
 type blockNumberer interface {
 	BlockNumber(context.Context) (uint64, error)
+}
+
+type backfillProgressKey struct{}
+
+type backfillProgressFunc func(startBlock, endBlock uint64) error
+
+// WithBackfillCheckpoint returns a context that records the next block to
+// replay after each successfully processed chunk.
+func WithBackfillCheckpoint(ctx context.Context, path string) context.Context {
+	if path == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, backfillProgressKey{}, backfillProgressFunc(func(_, endBlock uint64) error {
+		nextBlock := endBlock + 1
+		if nextBlock == 0 {
+			nextBlock = endBlock
+		}
+		return WriteCheckpoint(path, nextBlock)
+	}))
+}
+
+// ResolveBackfillStart combines an operator-configured floor with an optional
+// checkpoint and max window. The checkpoint wins over the configured floor
+// when it is newer; maxBackfillBlocks caps first-run or stale-checkpoint
+// replays to the most recent N blocks.
+func ResolveBackfillStart(ctx context.Context, rpc blockNumberer, configuredFromBlock uint64, checkpointFile string, maxBackfillBlocks uint64) (uint64, error) {
+	start := configuredFromBlock
+	if checkpointFile != "" {
+		checkpoint, ok, err := ReadCheckpoint(checkpointFile)
+		if err != nil {
+			return 0, err
+		}
+		if ok && checkpoint > start {
+			start = checkpoint
+		}
+	}
+	if maxBackfillBlocks > 0 {
+		if rpc == nil {
+			return 0, fmt.Errorf("nil rpc handle")
+		}
+		head, err := blockNumberWithRetry(ctx, rpc)
+		if err != nil {
+			return 0, fmt.Errorf("eth_blockNumber: %w", err)
+		}
+		floor := head
+		if maxBackfillBlocks <= head {
+			floor = head - maxBackfillBlocks + 1
+		}
+		if floor > start {
+			start = floor
+		}
+	}
+	return start, nil
 }
 
 // BackfillChunks replays [fromBlock, latest] in bounded FilterOpts ranges.
@@ -62,6 +118,9 @@ func BackfillChunks(ctx context.Context, rpc blockNumberer, fromBlock uint64, vi
 			}
 			return fmt.Errorf("blocks %d-%d: %w", start, end, err)
 		}
+		if err := recordBackfillProgress(ctx, start, end); err != nil {
+			return fmt.Errorf("checkpoint blocks %d-%d: %w", start, end, err)
+		}
 		if end == head {
 			return nil
 		}
@@ -69,6 +128,73 @@ func BackfillChunks(ctx context.Context, rpc blockNumberer, fromBlock uint64, vi
 		retryDelay = backfillRetryInitialDelay
 	}
 	return nil
+}
+
+// ReadCheckpoint reads a decimal block number checkpoint. The boolean is false
+// when no checkpoint has been created yet.
+func ReadCheckpoint(path string) (uint64, bool, error) {
+	if path == "" {
+		return 0, false, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, false, nil
+		}
+		return 0, false, fmt.Errorf("read checkpoint %s: %w", path, err)
+	}
+	text := strings.TrimSpace(string(raw))
+	if text == "" {
+		return 0, false, nil
+	}
+	block, err := strconv.ParseUint(text, 10, 64)
+	if err != nil {
+		return 0, false, fmt.Errorf("parse checkpoint %s: %w", path, err)
+	}
+	return block, true, nil
+}
+
+// WriteCheckpoint atomically writes the next block number a later restart
+// should replay from.
+func WriteCheckpoint(path string, nextBlock uint64) error {
+	if path == "" {
+		return nil
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("mkdir checkpoint dir %s: %w", dir, err)
+	}
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("create checkpoint temp %s: %w", dir, err)
+	}
+	tmpPath := tmp.Name()
+	removeTmp := true
+	defer func() {
+		if removeTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := fmt.Fprintf(tmp, "%d\n", nextBlock); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write checkpoint temp %s: %w", tmpPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close checkpoint temp %s: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("rename checkpoint %s: %w", path, err)
+	}
+	removeTmp = false
+	return nil
+}
+
+func recordBackfillProgress(ctx context.Context, startBlock, endBlock uint64) error {
+	fn, _ := ctx.Value(backfillProgressKey{}).(backfillProgressFunc)
+	if fn == nil {
+		return nil
+	}
+	return fn(startBlock, endBlock)
 }
 
 func blockNumberWithRetry(ctx context.Context, rpc blockNumberer) (uint64, error) {

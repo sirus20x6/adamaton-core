@@ -38,6 +38,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sirus20x6/adamaton-core/p2p/eth"
+	"github.com/sirus20x6/adamaton-core/p2p/eth/eventindexer"
 	"github.com/sirus20x6/adamaton-core/p2p/eth/stealthmonitor"
 )
 
@@ -62,6 +63,8 @@ type resolvedConfig struct {
 	httpAddr           string
 	healthPollInterval time.Duration
 	fromBlock          uint64
+	checkpointFile     string
+	maxBackfillBlocks  uint64
 	ringCapacity       int
 }
 
@@ -85,6 +88,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		httpAddr           string
 		healthPollInterval time.Duration
 		fromBlock          uint64
+		checkpointFile     string
+		maxBackfillBlocks  uint64
 		ringCapacity       int
 	)
 	fs.StringVar(&rpc, "rpc", "", "RPC URL (required; ws:// or wss:// preferred for live subscription)")
@@ -94,6 +99,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&httpAddr, "http-addr", defaultHTTPAddr, "HTTP listen address for /health, /announcements, /metrics")
 	fs.DurationVar(&healthPollInterval, "health-poll-interval", defaultHealthPollInterval, "interval between Monitor.HealthCheck calls")
 	fs.Uint64Var(&fromBlock, "from-block", 0, "if >0, replay Announce events from this block via FilterLogs before subscribing")
+	fs.StringVar(&checkpointFile, "checkpoint-file", "", "path to persist the next backfill block after successful chunks")
+	fs.Uint64Var(&maxBackfillBlocks, "max-backfill-blocks", 0, "maximum blocks to backfill on startup; 0 means no cap")
 	fs.IntVar(&ringCapacity, "ring-capacity", stealthmonitor.DefaultRingCapacity, "maximum number of announcements retained in memory (oldest evicted)")
 
 	if err := fs.Parse(args); err != nil {
@@ -103,15 +110,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	cfg, err := resolveConfig(rpc, backfillRPC, chainID, announcerAddr, httpAddr, healthPollInterval, fromBlock, ringCapacity)
+	cfg, err := resolveConfig(rpc, backfillRPC, chainID, announcerAddr, httpAddr, healthPollInterval, fromBlock, checkpointFile, maxBackfillBlocks, ringCapacity)
 	if err != nil {
 		fmt.Fprintf(stderr, "config error: %v\n", err)
 		return exitConfig
 	}
 
 	logger := log.New(stderr, "stealthmonitor: ", log.LstdFlags|log.Lmsgprefix)
-	logger.Printf("starting; rpc=%s backfill_rpc=%s chain_id=%d http_addr=%s health_poll=%s ring_capacity=%d",
-		cfg.rpc, backfillRPCMode(cfg), cfg.chainID, cfg.httpAddr, cfg.healthPollInterval, cfg.ringCapacity)
+	logger.Printf("starting; rpc=%s backfill_rpc=%s chain_id=%d http_addr=%s health_poll=%s checkpoint_file=%s max_backfill_blocks=%d ring_capacity=%d",
+		cfg.rpc, backfillRPCMode(cfg), cfg.chainID, cfg.httpAddr, cfg.healthPollInterval, cfg.checkpointFile, cfg.maxBackfillBlocks, cfg.ringCapacity)
 	logger.Printf("announcer: %s", cfg.announcerAddress.Hex())
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -138,7 +145,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitRuntime
 	}
 
-	if cfg.fromBlock > 0 {
+	if cfg.fromBlock > 0 || cfg.checkpointFile != "" {
 		backfillClient := client
 		if cfg.backfillRPC != cfg.rpc {
 			backfillClient, err = eth.NewClient(ctx, cfg.backfillRPC, big.NewInt(cfg.chainID), eth.ContractAddresses{})
@@ -148,10 +155,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 			defer backfillClient.Close()
 		}
-		logger.Printf("backfill: replaying Announce events from block %d", cfg.fromBlock)
-		if err := monitor.BackfillFromClient(ctx, backfillClient, cfg.fromBlock); err != nil {
-			logger.Printf("monitor backfill: %v", err)
+		startBlock, err := eventindexer.ResolveBackfillStart(ctx, backfillClient.RPC(), cfg.fromBlock, cfg.checkpointFile, cfg.maxBackfillBlocks)
+		if err != nil {
+			logger.Printf("resolve backfill start: %v", err)
 			return exitRuntime
+		}
+		if startBlock > 0 {
+			backfillCtx := eventindexer.WithBackfillCheckpoint(ctx, cfg.checkpointFile)
+			logger.Printf("backfill: replaying Announce events from block %d", startBlock)
+			if err := monitor.BackfillFromClient(backfillCtx, backfillClient, startBlock); err != nil {
+				logger.Printf("monitor backfill: %v", err)
+				return exitRuntime
+			}
 		}
 	}
 	if err := monitor.Start(ctx); err != nil {
@@ -248,7 +263,7 @@ func backfillRPCMode(cfg *resolvedConfig) string {
 	return "separate"
 }
 
-func resolveConfig(rpc string, backfillRPC string, chainID int64, announcerAddr, httpAddr string, healthPollInterval time.Duration, fromBlock uint64, ringCapacity int) (*resolvedConfig, error) {
+func resolveConfig(rpc string, backfillRPC string, chainID int64, announcerAddr, httpAddr string, healthPollInterval time.Duration, fromBlock uint64, checkpointFile string, maxBackfillBlocks uint64, ringCapacity int) (*resolvedConfig, error) {
 	if rpc == "" {
 		return nil, errors.New("--rpc is required")
 	}
@@ -278,6 +293,8 @@ func resolveConfig(rpc string, backfillRPC string, chainID int64, announcerAddr,
 		httpAddr:           httpAddr,
 		healthPollInterval: healthPollInterval,
 		fromBlock:          fromBlock,
+		checkpointFile:     checkpointFile,
+		maxBackfillBlocks:  maxBackfillBlocks,
 		ringCapacity:       ringCapacity,
 	}, nil
 }
