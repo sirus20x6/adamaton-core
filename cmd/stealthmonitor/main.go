@@ -56,6 +56,7 @@ var addressRegex = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 
 type resolvedConfig struct {
 	rpc                string
+	backfillRPC        string
 	chainID            int64
 	announcerAddress   common.Address
 	httpAddr           string
@@ -78,6 +79,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	var (
 		rpc                string
+		backfillRPC        string
 		chainID            int64
 		announcerAddr      string
 		httpAddr           string
@@ -86,6 +88,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		ringCapacity       int
 	)
 	fs.StringVar(&rpc, "rpc", "", "RPC URL (required; ws:// or wss:// preferred for live subscription)")
+	fs.StringVar(&backfillRPC, "backfill-rpc", "", "RPC URL used for --from-block FilterLogs replay; defaults to --rpc")
 	fs.Int64Var(&chainID, "chain-id", 0, "expected chain ID (required)")
 	fs.StringVar(&announcerAddr, "announcer-address", "", "0x-prefixed StealthAnnouncer contract address (required)")
 	fs.StringVar(&httpAddr, "http-addr", defaultHTTPAddr, "HTTP listen address for /health, /announcements, /metrics")
@@ -100,15 +103,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	cfg, err := resolveConfig(rpc, chainID, announcerAddr, httpAddr, healthPollInterval, fromBlock, ringCapacity)
+	cfg, err := resolveConfig(rpc, backfillRPC, chainID, announcerAddr, httpAddr, healthPollInterval, fromBlock, ringCapacity)
 	if err != nil {
 		fmt.Fprintf(stderr, "config error: %v\n", err)
 		return exitConfig
 	}
 
 	logger := log.New(stderr, "stealthmonitor: ", log.LstdFlags|log.Lmsgprefix)
-	logger.Printf("starting; rpc=%s chain_id=%d http_addr=%s health_poll=%s ring_capacity=%d",
-		cfg.rpc, cfg.chainID, cfg.httpAddr, cfg.healthPollInterval, cfg.ringCapacity)
+	logger.Printf("starting; rpc=%s backfill_rpc=%s chain_id=%d http_addr=%s health_poll=%s ring_capacity=%d",
+		cfg.rpc, backfillRPCMode(cfg), cfg.chainID, cfg.httpAddr, cfg.healthPollInterval, cfg.ringCapacity)
 	logger.Printf("announcer: %s", cfg.announcerAddress.Hex())
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -136,8 +139,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if cfg.fromBlock > 0 {
+		backfillClient := client
+		if cfg.backfillRPC != cfg.rpc {
+			backfillClient, err = eth.NewClient(ctx, cfg.backfillRPC, big.NewInt(cfg.chainID), eth.ContractAddresses{})
+			if err != nil {
+				logger.Printf("backfill eth client: %v", err)
+				return exitRuntime
+			}
+			defer backfillClient.Close()
+		}
 		logger.Printf("backfill: replaying Announce events from block %d", cfg.fromBlock)
-		if err := monitor.BackfillFrom(ctx, cfg.fromBlock); err != nil {
+		if err := monitor.BackfillFromClient(ctx, backfillClient, cfg.fromBlock); err != nil {
 			logger.Printf("monitor backfill: %v", err)
 			return exitRuntime
 		}
@@ -229,9 +241,19 @@ func runHealthCheck(ctx context.Context, m *stealthmonitor.Monitor, logger *log.
 	return ok
 }
 
-func resolveConfig(rpc string, chainID int64, announcerAddr, httpAddr string, healthPollInterval time.Duration, fromBlock uint64, ringCapacity int) (*resolvedConfig, error) {
+func backfillRPCMode(cfg *resolvedConfig) string {
+	if cfg.backfillRPC == cfg.rpc {
+		return "rpc"
+	}
+	return "separate"
+}
+
+func resolveConfig(rpc string, backfillRPC string, chainID int64, announcerAddr, httpAddr string, healthPollInterval time.Duration, fromBlock uint64, ringCapacity int) (*resolvedConfig, error) {
 	if rpc == "" {
 		return nil, errors.New("--rpc is required")
+	}
+	if backfillRPC == "" {
+		backfillRPC = rpc
 	}
 	if chainID == 0 {
 		return nil, errors.New("--chain-id is required and must be non-zero")
@@ -250,6 +272,7 @@ func resolveConfig(rpc string, chainID int64, announcerAddr, httpAddr string, he
 	}
 	return &resolvedConfig{
 		rpc:                rpc,
+		backfillRPC:        backfillRPC,
 		chainID:            chainID,
 		announcerAddress:   common.HexToAddress(announcerAddr),
 		httpAddr:           httpAddr,

@@ -41,6 +41,11 @@ type Config struct {
 	// backed by a WebSocket RPC; see the package doc.
 	Client *eth.Client
 
+	// BackfillClient, when set, is used only for the optional startup
+	// FilterLogs replay. This allows HTTP backfill with a separate WS client
+	// for live subscriptions.
+	BackfillClient *eth.Client
+
 	// AuditAddress is the deployed Audit contract address. Currently
 	// unused by the finalizer at runtime (the bound client carries it),
 	// but kept here for symmetry with the cmd-line flag and so an
@@ -122,6 +127,9 @@ func New(cfg Config) (*Finalizer, error) {
 	if cfg.TickInterval <= 0 {
 		cfg.TickInterval = 60 * time.Second
 	}
+	if cfg.BackfillClient == nil {
+		cfg.BackfillClient = cfg.Client
+	}
 
 	base := eventindexer.NewBase(eventindexer.Config{
 		Client:                     cfg.Client,
@@ -201,7 +209,15 @@ func (f *Finalizer) Start(ctx context.Context) error {
 
 	// Backfill BEFORE Start so we don't race the live subscription.
 	if f.cfg.BackfillFromBlock > 0 {
-		if err := f.backfillFrom(ctx, audit, f.cfg.BackfillFromBlock); err != nil {
+		backfillAudit := audit
+		if f.cfg.BackfillClient != f.cfg.Client {
+			var err error
+			backfillAudit, err = f.cfg.BackfillClient.Audit()
+			if err != nil {
+				return fmt.Errorf("finalizer: bind backfill audit: %w", err)
+			}
+		}
+		if err := f.backfillFrom(ctx, backfillAudit, f.cfg.BackfillFromBlock); err != nil {
 			return fmt.Errorf("finalizer: backfill: %w", err)
 		}
 	}
@@ -450,7 +466,7 @@ func (f *Finalizer) dropPending(jobID [32]byte, keepFinalized bool) {
 // backfillFrom replays OutcomePosted + OutcomeChallenged from fromBlock
 // through HEAD via FilterLogs. Works over plain HTTP (no eth_subscribe).
 func (f *Finalizer) backfillFrom(ctx context.Context, audit *abigen.Audit, fromBlock uint64) error {
-	return eventindexer.BackfillChunks(ctx, f.cfg.Client.RPC(), fromBlock, func(opts *bind.FilterOpts) error {
+	return eventindexer.BackfillChunks(ctx, f.cfg.BackfillClient.RPC(), fromBlock, func(opts *bind.FilterOpts) error {
 		postedIt, err := audit.FilterOutcomePosted(opts, nil, nil)
 		if err != nil {
 			return fmt.Errorf("FilterOutcomePosted: %w", err)

@@ -55,6 +55,7 @@ var addressRegex = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 // override file values when both are present.
 type fileConfig struct {
 	RPC                string `yaml:"rpc"`
+	BackfillRPC        string `yaml:"backfill_rpc,omitempty"`
 	ChainID            int64  `yaml:"chain_id"`
 	LedgerAddress      string `yaml:"ledger_address"`
 	AuditAddress       string `yaml:"audit_address,omitempty"`
@@ -67,6 +68,7 @@ type fileConfig struct {
 // resolvedConfig is the merged result of file + flags after validation.
 type resolvedConfig struct {
 	rpc                string
+	backfillRPC        string
 	chainID            int64
 	ledgerAddress      common.Address
 	auditAddress       common.Address
@@ -91,6 +93,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var (
 		configPath         string
 		rpc                string
+		backfillRPC        string
 		chainID            int64
 		ledgerAddr         string
 		auditAddr          string
@@ -102,6 +105,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	)
 	fs.StringVar(&configPath, "config", "", "path to YAML config file (optional; flags override file values)")
 	fs.StringVar(&rpc, "rpc", "", "RPC URL (required unless set in --config)")
+	fs.StringVar(&backfillRPC, "backfill-rpc", "", "RPC URL used for --from-block FilterLogs replay; defaults to --rpc")
 	fs.Int64Var(&chainID, "chain-id", 0, "expected chain ID (required unless set in --config)")
 	fs.StringVar(&ledgerAddr, "ledger-address", "", "0x-prefixed Ledger contract address (required unless set in --config)")
 	fs.StringVar(&auditAddr, "audit-address", "", "0x-prefixed Audit contract address (informational)")
@@ -118,7 +122,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	cfg, err := resolveConfig(configPath, fs, rpc, chainID, ledgerAddr, auditAddr, federationAddr, registryAddr, httpAddr, healthPollInterval)
+	cfg, err := resolveConfig(configPath, fs, rpc, backfillRPC, chainID, ledgerAddr, auditAddr, federationAddr, registryAddr, httpAddr, healthPollInterval)
 	if err != nil {
 		fmt.Fprintf(stderr, "config error: %v\n", err)
 		return exitConfig
@@ -144,8 +148,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	monitor := ledgermonitor.New(client)
 	if fromBlock > 0 {
+		backfillClient := client
+		if cfg.backfillRPC != cfg.rpc {
+			backfillClient, err = eth.NewClient(ctx, cfg.backfillRPC, big.NewInt(cfg.chainID), eth.ContractAddresses{
+				Registry:   cfg.registryAddress,
+				Ledger:     cfg.ledgerAddress,
+				Federation: cfg.federationAddress,
+				Audit:      cfg.auditAddress,
+			})
+			if err != nil {
+				logger.Printf("backfill eth client: %v", err)
+				return exitRuntime
+			}
+			defer backfillClient.Close()
+		}
 		logger.Printf("backfill: replaying Ledger events from block %d", fromBlock)
-		if err := monitor.BackfillFrom(ctx, fromBlock); err != nil {
+		if err := monitor.BackfillFromClient(ctx, backfillClient, fromBlock); err != nil {
 			logger.Printf("monitor backfill: %v", err)
 			return exitRuntime
 		}
@@ -255,8 +273,8 @@ func runHealthCheck(ctx context.Context, m *ledgermonitor.Monitor, logger *log.L
 // none in this binary, but the key omission pattern is preserved for
 // future flags).
 func logStartupConfig(logger *log.Logger, cfg *resolvedConfig) {
-	logger.Printf("starting; rpc=%s chain_id=%d http_addr=%s health_poll=%s",
-		cfg.rpc, cfg.chainID, cfg.httpAddr, cfg.healthPollInterval)
+	logger.Printf("starting; rpc=%s backfill_rpc=%s chain_id=%d http_addr=%s health_poll=%s",
+		cfg.rpc, backfillRPCMode(cfg), cfg.chainID, cfg.httpAddr, cfg.healthPollInterval)
 	logger.Printf("contracts: ledger=%s audit=%s federation=%s registry=%s",
 		cfg.ledgerAddress.Hex(),
 		addrOrDash(cfg.auditAddress),
@@ -272,12 +290,20 @@ func addrOrDash(a common.Address) string {
 	return a.Hex()
 }
 
+func backfillRPCMode(cfg *resolvedConfig) string {
+	if cfg.backfillRPC == cfg.rpc {
+		return "rpc"
+	}
+	return "separate"
+}
+
 // resolveConfig merges YAML file + CLI flags into a validated resolvedConfig.
 // The convention matches p2p-bootstrap: flags win over file when both are set.
 func resolveConfig(
 	configPath string,
 	fs *flag.FlagSet,
 	rpc string,
+	backfillRPC string,
 	chainID int64,
 	ledgerAddr, auditAddr, federationAddr, registryAddr string,
 	httpAddr string,
@@ -302,12 +328,16 @@ func resolveConfig(
 
 	final := &resolvedConfig{
 		rpc:                fc.RPC,
+		backfillRPC:        fc.BackfillRPC,
 		chainID:            fc.ChainID,
 		httpAddr:           fc.HTTPAddr,
 		healthPollInterval: defaultHealthPollInterval,
 	}
 	if setFlags["rpc"] || final.rpc == "" {
 		final.rpc = rpc
+	}
+	if setFlags["backfill-rpc"] || final.backfillRPC == "" {
+		final.backfillRPC = backfillRPC
 	}
 	if setFlags["chain-id"] || final.chainID == 0 {
 		final.chainID = chainID
@@ -347,6 +377,9 @@ func resolveConfig(
 	// Required-field validation.
 	if final.rpc == "" {
 		return nil, errors.New("--rpc is required (or set rpc: in --config)")
+	}
+	if final.backfillRPC == "" {
+		final.backfillRPC = final.rpc
 	}
 	if final.chainID == 0 {
 		return nil, errors.New("--chain-id is required and must be non-zero")

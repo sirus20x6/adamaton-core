@@ -153,14 +153,24 @@ func (m *Monitor) Stop() { m.base.Stop() }
 // the newest events at the tail are correct. Must NOT be called
 // after Start (see Base.RefuseIfStarted).
 func (m *Monitor) BackfillFrom(ctx context.Context, fromBlock uint64) error {
+	return m.BackfillFromClient(ctx, m.base.Client(), fromBlock)
+}
+
+// BackfillFromClient is BackfillFrom using an explicit client. This lets
+// daemons replay historical logs over HTTP while keeping their live WS client
+// for subscriptions.
+func (m *Monitor) BackfillFromClient(ctx context.Context, client *eth.Client, fromBlock uint64) error {
 	if err := m.base.RefuseIfStarted("BackfillFrom"); err != nil {
 		return err
 	}
-	announcer, err := m.bindAnnouncer()
+	if client == nil {
+		return fmt.Errorf("stealthmonitor: nil client")
+	}
+	announcer, err := abigen.NewStealthAnnouncer(m.announcerAddr, client.RPC())
 	if err != nil {
 		return err
 	}
-	return eventindexer.BackfillChunks(ctx, m.base.Client().RPC(), fromBlock, func(opts *bind.FilterOpts) error {
+	return eventindexer.BackfillChunks(ctx, client.RPC(), fromBlock, func(opts *bind.FilterOpts) error {
 		it, err := announcer.FilterAnnounce(opts, nil, nil, nil)
 		if err != nil {
 			return fmt.Errorf("stealthmonitor: FilterAnnounce: %w", err)
