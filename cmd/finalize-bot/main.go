@@ -59,6 +59,7 @@ var addressRegex = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 // resolvedConfig is the merged result of CLI flags after validation.
 type resolvedConfig struct {
 	rpc                string
+	backfillRPC        string
 	chainID            int64
 	auditAddress       common.Address
 	ledgerAddress      common.Address
@@ -85,6 +86,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	var (
 		rpc                string
+		backfillRPC        string
 		chainID            int64
 		auditAddr          string
 		ledgerAddr         string
@@ -98,6 +100,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		keyEnv             string
 	)
 	fs.StringVar(&rpc, "rpc", "", "RPC URL (required; ws:// or wss:// for live subscription)")
+	fs.StringVar(&backfillRPC, "backfill-rpc", "", "RPC URL used for --from-block FilterLogs replay; defaults to --rpc")
 	fs.Int64Var(&chainID, "chain-id", 0, "expected chain ID (required)")
 	fs.StringVar(&auditAddr, "audit-address", "", "0x-prefixed Audit contract address (required)")
 	fs.StringVar(&ledgerAddr, "ledger-address", "", "0x-prefixed Ledger contract address (informational, logged at startup)")
@@ -117,7 +120,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	cfg, err := resolveConfig(rpc, chainID, auditAddr, ledgerAddr, federationAddr, registryAddr,
+	cfg, err := resolveConfig(rpc, backfillRPC, chainID, auditAddr, ledgerAddr, federationAddr, registryAddr,
 		httpAddr, tickInterval, healthPollInterval, fromBlock, keyFile, keyEnv)
 	if err != nil {
 		fmt.Fprintf(stderr, "config error: %v\n", err)
@@ -142,8 +145,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	defer client.Close()
 
+	backfillClient := client
+	if cfg.fromBlock > 0 && cfg.backfillRPC != cfg.rpc {
+		backfillClient, err = eth.NewClient(ctx, cfg.backfillRPC, big.NewInt(cfg.chainID), eth.ContractAddresses{
+			Registry:   cfg.registryAddress,
+			Ledger:     cfg.ledgerAddress,
+			Federation: cfg.federationAddress,
+			Audit:      cfg.auditAddress,
+		})
+		if err != nil {
+			logger.Printf("backfill eth client: %v", err)
+			return exitRuntime
+		}
+		defer backfillClient.Close()
+	}
+
 	finCfg := finalizer.DefaultConfig()
 	finCfg.Client = client
+	finCfg.BackfillClient = backfillClient
 	finCfg.AuditAddress = cfg.auditAddress
 	finCfg.SignerKey = cfg.signerKey
 	finCfg.ChainID = big.NewInt(cfg.chainID)
@@ -262,8 +281,8 @@ func runHealthCheck(ctx context.Context, f *finalizer.Finalizer, logger *log.Log
 
 func logStartupConfig(logger *log.Logger, cfg *resolvedConfig) {
 	signerAddr := crypto.PubkeyToAddress(cfg.signerKey.PublicKey)
-	logger.Printf("starting; rpc=%s chain_id=%d signer=%s http_addr=%s tick=%s health_poll=%s",
-		cfg.rpc, cfg.chainID, signerAddr.Hex(), cfg.httpAddr, cfg.tickInterval, cfg.healthPollInterval)
+	logger.Printf("starting; rpc=%s backfill_rpc=%s chain_id=%d signer=%s http_addr=%s tick=%s health_poll=%s",
+		cfg.rpc, backfillRPCMode(cfg), cfg.chainID, signerAddr.Hex(), cfg.httpAddr, cfg.tickInterval, cfg.healthPollInterval)
 	logger.Printf("contracts: audit=%s ledger=%s federation=%s registry=%s",
 		cfg.auditAddress.Hex(),
 		addrOrDash(cfg.ledgerAddress),
@@ -279,10 +298,18 @@ func addrOrDash(a common.Address) string {
 	return a.Hex()
 }
 
+func backfillRPCMode(cfg *resolvedConfig) string {
+	if cfg.backfillRPC == cfg.rpc {
+		return "rpc"
+	}
+	return "separate"
+}
+
 // resolveConfig validates and assembles the final config. Returns
 // errors with operator-friendly messages on missing/invalid input.
 func resolveConfig(
 	rpc string,
+	backfillRPC string,
 	chainID int64,
 	auditAddr, ledgerAddr, federationAddr, registryAddr string,
 	httpAddr string,
@@ -292,6 +319,7 @@ func resolveConfig(
 ) (*resolvedConfig, error) {
 	final := &resolvedConfig{
 		rpc:                rpc,
+		backfillRPC:        backfillRPC,
 		chainID:            chainID,
 		httpAddr:           httpAddr,
 		tickInterval:       tickInterval,
@@ -300,6 +328,9 @@ func resolveConfig(
 	}
 	if final.rpc == "" {
 		return nil, errors.New("--rpc is required")
+	}
+	if final.backfillRPC == "" {
+		final.backfillRPC = final.rpc
 	}
 	if final.chainID == 0 {
 		return nil, errors.New("--chain-id is required and must be non-zero")

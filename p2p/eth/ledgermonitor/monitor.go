@@ -248,17 +248,24 @@ func (m *Monitor) Start(ctx context.Context) error {
 // Unlike the live Watch* subscriptions, FilterLogs works over plain HTTP
 // — no WebSocket transport is required for backfill.
 func (m *Monitor) BackfillFrom(ctx context.Context, fromBlock uint64) error {
+	return m.BackfillFromClient(ctx, m.base.Client(), fromBlock)
+}
+
+// BackfillFromClient is BackfillFrom using an explicit client. This lets
+// daemons replay historical logs over HTTP while keeping their live WS client
+// for subscriptions.
+func (m *Monitor) BackfillFromClient(ctx context.Context, client *eth.Client, fromBlock uint64) error {
 	if err := m.base.RefuseIfStarted("BackfillFrom"); err != nil {
 		return err
 	}
-	if m.base.Client() == nil {
+	if client == nil {
 		return fmt.Errorf("ledgermonitor: nil client")
 	}
-	ledger, err := m.base.Client().Ledger()
+	ledger, err := client.Ledger()
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: bind ledger: %w", err)
 	}
-	return eventindexer.BackfillChunks(ctx, m.base.Client().RPC(), fromBlock, func(opts *bind.FilterOpts) error {
+	return eventindexer.BackfillChunks(ctx, client.RPC(), fromBlock, func(opts *bind.FilterOpts) error {
 		depositedIt, err := ledger.FilterStakeDeposited(opts, nil)
 		if err != nil {
 			return fmt.Errorf("ledgermonitor: FilterStakeDeposited: %w", err)
