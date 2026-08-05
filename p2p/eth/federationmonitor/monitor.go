@@ -250,37 +250,45 @@ func (m *Monitor) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("federationmonitor: bind federation: %w", err)
 	}
+	watchStart, err := eventindexer.LatestWatchStart(ctx, m.base.Client().RPC())
+	if err != nil {
+		return fmt.Errorf("federationmonitor: watch start block: %w", err)
+	}
+	watchOpts := func(runCtx context.Context) *bind.WatchOpts {
+		start := watchStart
+		return &bind.WatchOpts{Context: runCtx, Start: &start}
+	}
 
 	setups := []eventindexer.SetupFunc{
 		func(runCtx context.Context) error {
-			return m.subscribeCreditExtended(runCtx, fed, &bind.WatchOpts{Context: runCtx})
+			return m.subscribeCreditExtended(runCtx, fed, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribeCreditPolicySet(runCtx, fed, &bind.WatchOpts{Context: runCtx})
+			return m.subscribeCreditPolicySet(runCtx, fed, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribeCreditRepaid(runCtx, fed, &bind.WatchOpts{Context: runCtx})
+			return m.subscribeCreditRepaid(runCtx, fed, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribeDonationCredited(runCtx, fed, &bind.WatchOpts{Context: runCtx})
+			return m.subscribeDonationCredited(runCtx, fed, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribeRepUpdated(runCtx, fed, &bind.WatchOpts{Context: runCtx})
+			return m.subscribeRepUpdated(runCtx, fed, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribeIdentityBurnTriggered(runCtx, fed, &bind.WatchOpts{Context: runCtx})
+			return m.subscribeIdentityBurnTriggered(runCtx, fed, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribePoolRegistered(runCtx, fed, &bind.WatchOpts{Context: runCtx})
+			return m.subscribePoolRegistered(runCtx, fed, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribePoolJoined(runCtx, fed, &bind.WatchOpts{Context: runCtx})
+			return m.subscribePoolJoined(runCtx, fed, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribePoolLeft(runCtx, fed, &bind.WatchOpts{Context: runCtx})
+			return m.subscribePoolLeft(runCtx, fed, watchOpts(runCtx))
 		},
 		func(runCtx context.Context) error {
-			return m.subscribeGenesisBootstrapped(runCtx, fed, &bind.WatchOpts{Context: runCtx})
+			return m.subscribeGenesisBootstrapped(runCtx, fed, watchOpts(runCtx))
 		},
 	}
 	return m.base.Start(ctx, setups)
