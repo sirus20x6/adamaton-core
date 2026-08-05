@@ -309,39 +309,39 @@ func (m *Monitor) BackfillFrom(ctx context.Context, fromBlock uint64) error {
 	if err != nil {
 		return fmt.Errorf("federationmonitor: bind federation: %w", err)
 	}
-	opts := &bind.FilterOpts{Start: fromBlock, End: nil, Context: ctx}
-
-	if err := m.backfillCreditExtended(fed, opts); err != nil {
-		return err
-	}
-	if err := m.backfillCreditPolicySet(fed, opts); err != nil {
-		return err
-	}
-	if err := m.backfillCreditRepaid(fed, opts); err != nil {
-		return err
-	}
-	if err := m.backfillDonationCredited(fed, opts); err != nil {
-		return err
-	}
-	if err := m.backfillRepUpdated(fed, opts); err != nil {
-		return err
-	}
-	if err := m.backfillIdentityBurnTriggered(fed, opts); err != nil {
-		return err
-	}
-	if err := m.backfillPoolRegistered(fed, opts); err != nil {
-		return err
-	}
-	if err := m.backfillPoolJoined(fed, opts); err != nil {
-		return err
-	}
-	if err := m.backfillPoolLeft(fed, opts); err != nil {
-		return err
-	}
-	if err := m.backfillGenesisBootstrapped(fed, opts); err != nil {
-		return err
-	}
-	return nil
+	return eventindexer.BackfillChunks(ctx, client.RPC(), fromBlock, func(opts *bind.FilterOpts) error {
+		if err := m.backfillCreditExtended(fed, opts); err != nil {
+			return err
+		}
+		if err := m.backfillCreditPolicySet(fed, opts); err != nil {
+			return err
+		}
+		if err := m.backfillCreditRepaid(fed, opts); err != nil {
+			return err
+		}
+		if err := m.backfillDonationCredited(fed, opts); err != nil {
+			return err
+		}
+		if err := m.backfillRepUpdated(fed, opts); err != nil {
+			return err
+		}
+		if err := m.backfillIdentityBurnTriggered(fed, opts); err != nil {
+			return err
+		}
+		if err := m.backfillPoolRegistered(fed, opts); err != nil {
+			return err
+		}
+		if err := m.backfillPoolJoined(fed, opts); err != nil {
+			return err
+		}
+		if err := m.backfillPoolLeft(fed, opts); err != nil {
+			return err
+		}
+		if err := m.backfillGenesisBootstrapped(fed, opts); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // Stop cancels the subscription context and waits for goroutines to

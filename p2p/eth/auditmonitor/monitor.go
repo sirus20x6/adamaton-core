@@ -183,44 +183,44 @@ func (m *Monitor) BackfillFrom(ctx context.Context, fromBlock uint64) error {
 	if err != nil {
 		return fmt.Errorf("auditmonitor: bind audit: %w", err)
 	}
-	opts := &bind.FilterOpts{Start: fromBlock, End: nil, Context: ctx}
+	return eventindexer.BackfillChunks(ctx, client.RPC(), fromBlock, func(opts *bind.FilterOpts) error {
+		postedIt, err := audit.FilterOutcomePosted(opts, nil, nil)
+		if err != nil {
+			return fmt.Errorf("auditmonitor: FilterOutcomePosted: %w", err)
+		}
+		defer postedIt.Close()
+		for postedIt.Next() {
+			m.handleOutcomePosted(postedIt.Event)
+		}
+		if err := postedIt.Error(); err != nil {
+			return fmt.Errorf("auditmonitor: iterate OutcomePosted: %w", err)
+		}
 
-	postedIt, err := audit.FilterOutcomePosted(opts, nil, nil)
-	if err != nil {
-		return fmt.Errorf("auditmonitor: FilterOutcomePosted: %w", err)
-	}
-	defer postedIt.Close()
-	for postedIt.Next() {
-		m.handleOutcomePosted(postedIt.Event)
-	}
-	if err := postedIt.Error(); err != nil {
-		return fmt.Errorf("auditmonitor: iterate OutcomePosted: %w", err)
-	}
+		challengedIt, err := audit.FilterOutcomeChallenged(opts, nil, nil)
+		if err != nil {
+			return fmt.Errorf("auditmonitor: FilterOutcomeChallenged: %w", err)
+		}
+		defer challengedIt.Close()
+		for challengedIt.Next() {
+			m.handleOutcomeChallenged(challengedIt.Event)
+		}
+		if err := challengedIt.Error(); err != nil {
+			return fmt.Errorf("auditmonitor: iterate OutcomeChallenged: %w", err)
+		}
 
-	challengedIt, err := audit.FilterOutcomeChallenged(opts, nil, nil)
-	if err != nil {
-		return fmt.Errorf("auditmonitor: FilterOutcomeChallenged: %w", err)
-	}
-	defer challengedIt.Close()
-	for challengedIt.Next() {
-		m.handleOutcomeChallenged(challengedIt.Event)
-	}
-	if err := challengedIt.Error(); err != nil {
-		return fmt.Errorf("auditmonitor: iterate OutcomeChallenged: %w", err)
-	}
-
-	finalizedIt, err := audit.FilterOutcomeFinalizedChallenged(opts, nil)
-	if err != nil {
-		return fmt.Errorf("auditmonitor: FilterOutcomeFinalizedChallenged: %w", err)
-	}
-	defer finalizedIt.Close()
-	for finalizedIt.Next() {
-		m.handleOutcomeFinalizedChallenged(finalizedIt.Event)
-	}
-	if err := finalizedIt.Error(); err != nil {
-		return fmt.Errorf("auditmonitor: iterate OutcomeFinalizedChallenged: %w", err)
-	}
-	return nil
+		finalizedIt, err := audit.FilterOutcomeFinalizedChallenged(opts, nil)
+		if err != nil {
+			return fmt.Errorf("auditmonitor: FilterOutcomeFinalizedChallenged: %w", err)
+		}
+		defer finalizedIt.Close()
+		for finalizedIt.Next() {
+			m.handleOutcomeFinalizedChallenged(finalizedIt.Event)
+		}
+		if err := finalizedIt.Error(); err != nil {
+			return fmt.Errorf("auditmonitor: iterate OutcomeFinalizedChallenged: %w", err)
+		}
+		return nil
+	})
 }
 
 // Stop cancels the subscription context and waits for goroutines to

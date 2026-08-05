@@ -450,32 +450,32 @@ func (f *Finalizer) dropPending(jobID [32]byte, keepFinalized bool) {
 // backfillFrom replays OutcomePosted + OutcomeChallenged from fromBlock
 // through HEAD via FilterLogs. Works over plain HTTP (no eth_subscribe).
 func (f *Finalizer) backfillFrom(ctx context.Context, audit *abigen.Audit, fromBlock uint64) error {
-	opts := &bind.FilterOpts{Start: fromBlock, End: nil, Context: ctx}
+	return eventindexer.BackfillChunks(ctx, f.cfg.Client.RPC(), fromBlock, func(opts *bind.FilterOpts) error {
+		postedIt, err := audit.FilterOutcomePosted(opts, nil, nil)
+		if err != nil {
+			return fmt.Errorf("FilterOutcomePosted: %w", err)
+		}
+		defer postedIt.Close()
+		for postedIt.Next() {
+			f.handleOutcomePosted(ctx, audit, postedIt.Event)
+		}
+		if err := postedIt.Error(); err != nil {
+			return fmt.Errorf("iterate OutcomePosted: %w", err)
+		}
 
-	postedIt, err := audit.FilterOutcomePosted(opts, nil, nil)
-	if err != nil {
-		return fmt.Errorf("FilterOutcomePosted: %w", err)
-	}
-	defer postedIt.Close()
-	for postedIt.Next() {
-		f.handleOutcomePosted(ctx, audit, postedIt.Event)
-	}
-	if err := postedIt.Error(); err != nil {
-		return fmt.Errorf("iterate OutcomePosted: %w", err)
-	}
-
-	challengedIt, err := audit.FilterOutcomeChallenged(opts, nil, nil)
-	if err != nil {
-		return fmt.Errorf("FilterOutcomeChallenged: %w", err)
-	}
-	defer challengedIt.Close()
-	for challengedIt.Next() {
-		f.handleOutcomeChallenged(challengedIt.Event)
-	}
-	if err := challengedIt.Error(); err != nil {
-		return fmt.Errorf("iterate OutcomeChallenged: %w", err)
-	}
-	return nil
+		challengedIt, err := audit.FilterOutcomeChallenged(opts, nil, nil)
+		if err != nil {
+			return fmt.Errorf("FilterOutcomeChallenged: %w", err)
+		}
+		defer challengedIt.Close()
+		for challengedIt.Next() {
+			f.handleOutcomeChallenged(challengedIt.Event)
+		}
+		if err := challengedIt.Error(); err != nil {
+			return fmt.Errorf("iterate OutcomeChallenged: %w", err)
+		}
+		return nil
+	})
 }
 
 func (f *Finalizer) subscribeOutcomePosted(ctx context.Context, audit *abigen.Audit, opts *bind.WatchOpts) error {

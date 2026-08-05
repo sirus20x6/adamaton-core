@@ -258,68 +258,68 @@ func (m *Monitor) BackfillFrom(ctx context.Context, fromBlock uint64) error {
 	if err != nil {
 		return fmt.Errorf("ledgermonitor: bind ledger: %w", err)
 	}
-	opts := &bind.FilterOpts{Start: fromBlock, End: nil, Context: ctx}
+	return eventindexer.BackfillChunks(ctx, m.base.Client().RPC(), fromBlock, func(opts *bind.FilterOpts) error {
+		depositedIt, err := ledger.FilterStakeDeposited(opts, nil)
+		if err != nil {
+			return fmt.Errorf("ledgermonitor: FilterStakeDeposited: %w", err)
+		}
+		defer depositedIt.Close()
+		for depositedIt.Next() {
+			m.handleStakeDeposited(depositedIt.Event)
+		}
+		if err := depositedIt.Error(); err != nil {
+			return fmt.Errorf("ledgermonitor: iterate StakeDeposited: %w", err)
+		}
 
-	depositedIt, err := ledger.FilterStakeDeposited(opts, nil)
-	if err != nil {
-		return fmt.Errorf("ledgermonitor: FilterStakeDeposited: %w", err)
-	}
-	defer depositedIt.Close()
-	for depositedIt.Next() {
-		m.handleStakeDeposited(depositedIt.Event)
-	}
-	if err := depositedIt.Error(); err != nil {
-		return fmt.Errorf("ledgermonitor: iterate StakeDeposited: %w", err)
-	}
+		withdrawnIt, err := ledger.FilterStakeWithdrawn(opts, nil)
+		if err != nil {
+			return fmt.Errorf("ledgermonitor: FilterStakeWithdrawn: %w", err)
+		}
+		defer withdrawnIt.Close()
+		for withdrawnIt.Next() {
+			m.handleStakeWithdrawn(withdrawnIt.Event)
+		}
+		if err := withdrawnIt.Error(); err != nil {
+			return fmt.Errorf("ledgermonitor: iterate StakeWithdrawn: %w", err)
+		}
 
-	withdrawnIt, err := ledger.FilterStakeWithdrawn(opts, nil)
-	if err != nil {
-		return fmt.Errorf("ledgermonitor: FilterStakeWithdrawn: %w", err)
-	}
-	defer withdrawnIt.Close()
-	for withdrawnIt.Next() {
-		m.handleStakeWithdrawn(withdrawnIt.Event)
-	}
-	if err := withdrawnIt.Error(); err != nil {
-		return fmt.Errorf("ledgermonitor: iterate StakeWithdrawn: %w", err)
-	}
+		lockedIt, err := ledger.FilterStakeLocked(opts, nil, nil, nil)
+		if err != nil {
+			return fmt.Errorf("ledgermonitor: FilterStakeLocked: %w", err)
+		}
+		defer lockedIt.Close()
+		for lockedIt.Next() {
+			m.handleStakeLocked(lockedIt.Event)
+		}
+		if err := lockedIt.Error(); err != nil {
+			return fmt.Errorf("ledgermonitor: iterate StakeLocked: %w", err)
+		}
 
-	lockedIt, err := ledger.FilterStakeLocked(opts, nil, nil, nil)
-	if err != nil {
-		return fmt.Errorf("ledgermonitor: FilterStakeLocked: %w", err)
-	}
-	defer lockedIt.Close()
-	for lockedIt.Next() {
-		m.handleStakeLocked(lockedIt.Event)
-	}
-	if err := lockedIt.Error(); err != nil {
-		return fmt.Errorf("ledgermonitor: iterate StakeLocked: %w", err)
-	}
+		settledIt, err := ledger.FilterJobSettled(opts, nil, nil)
+		if err != nil {
+			return fmt.Errorf("ledgermonitor: FilterJobSettled: %w", err)
+		}
+		defer settledIt.Close()
+		for settledIt.Next() {
+			m.handleJobSettled(settledIt.Event)
+		}
+		if err := settledIt.Error(); err != nil {
+			return fmt.Errorf("ledgermonitor: iterate JobSettled: %w", err)
+		}
 
-	settledIt, err := ledger.FilterJobSettled(opts, nil, nil)
-	if err != nil {
-		return fmt.Errorf("ledgermonitor: FilterJobSettled: %w", err)
-	}
-	defer settledIt.Close()
-	for settledIt.Next() {
-		m.handleJobSettled(settledIt.Event)
-	}
-	if err := settledIt.Error(); err != nil {
-		return fmt.Errorf("ledgermonitor: iterate JobSettled: %w", err)
-	}
-
-	slashedIt, err := ledger.FilterJobSlashed(opts, nil)
-	if err != nil {
-		return fmt.Errorf("ledgermonitor: FilterJobSlashed: %w", err)
-	}
-	defer slashedIt.Close()
-	for slashedIt.Next() {
-		m.handleJobSlashed(slashedIt.Event)
-	}
-	if err := slashedIt.Error(); err != nil {
-		return fmt.Errorf("ledgermonitor: iterate JobSlashed: %w", err)
-	}
-	return nil
+		slashedIt, err := ledger.FilterJobSlashed(opts, nil)
+		if err != nil {
+			return fmt.Errorf("ledgermonitor: FilterJobSlashed: %w", err)
+		}
+		defer slashedIt.Close()
+		for slashedIt.Next() {
+			m.handleJobSlashed(slashedIt.Event)
+		}
+		if err := slashedIt.Error(); err != nil {
+			return fmt.Errorf("ledgermonitor: iterate JobSlashed: %w", err)
+		}
+		return nil
+	})
 }
 
 // Stop cancels the subscription context and waits for goroutines to

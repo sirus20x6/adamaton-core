@@ -160,19 +160,20 @@ func (m *Monitor) BackfillFrom(ctx context.Context, fromBlock uint64) error {
 	if err != nil {
 		return err
 	}
-	opts := &bind.FilterOpts{Start: fromBlock, End: nil, Context: ctx}
-	it, err := announcer.FilterAnnounce(opts, nil, nil, nil)
-	if err != nil {
-		return fmt.Errorf("stealthmonitor: FilterAnnounce: %w", err)
-	}
-	defer it.Close()
-	for it.Next() {
-		m.handleAnnounce(it.Event)
-	}
-	if err := it.Error(); err != nil {
-		return fmt.Errorf("stealthmonitor: FilterAnnounce iterator: %w", err)
-	}
-	return nil
+	return eventindexer.BackfillChunks(ctx, m.base.Client().RPC(), fromBlock, func(opts *bind.FilterOpts) error {
+		it, err := announcer.FilterAnnounce(opts, nil, nil, nil)
+		if err != nil {
+			return fmt.Errorf("stealthmonitor: FilterAnnounce: %w", err)
+		}
+		defer it.Close()
+		for it.Next() {
+			m.handleAnnounce(it.Event)
+		}
+		if err := it.Error(); err != nil {
+			return fmt.Errorf("stealthmonitor: FilterAnnounce iterator: %w", err)
+		}
+		return nil
+	})
 }
 
 func (m *Monitor) bindAnnouncer() (*abigen.StealthAnnouncer, error) {
