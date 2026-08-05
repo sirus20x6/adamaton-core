@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -114,6 +116,65 @@ func TestBackfillChunks(t *testing.T) {
 		}
 		if calls != 7 {
 			t.Fatalf("calls = %d, want 7", calls)
+		}
+	})
+
+	t.Run("writes checkpoint after successful chunks", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "audit.checkpoint")
+		ctx := WithBackfillCheckpoint(context.Background(), path)
+		err := BackfillChunks(ctx, fakeBlockNumberer{head: DefaultBackfillChunkSize + 3}, 1, func(*bind.FilterOpts) error {
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("BackfillChunks: %v", err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read checkpoint: %v", err)
+		}
+		want := fmt.Sprintf("%d\n", DefaultBackfillChunkSize+4)
+		if string(got) != want {
+			t.Fatalf("checkpoint = %q, want %q", string(got), want)
+		}
+	})
+}
+
+func TestResolveBackfillStart(t *testing.T) {
+	t.Run("uses checkpoint when newer", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "monitor.checkpoint")
+		if err := WriteCheckpoint(path, 25); err != nil {
+			t.Fatalf("WriteCheckpoint: %v", err)
+		}
+		got, err := ResolveBackfillStart(context.Background(), fakeBlockNumberer{head: 100}, 10, path, 0)
+		if err != nil {
+			t.Fatalf("ResolveBackfillStart: %v", err)
+		}
+		if got != 25 {
+			t.Fatalf("start = %d, want 25", got)
+		}
+	})
+
+	t.Run("configured floor wins over older checkpoint", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "monitor.checkpoint")
+		if err := WriteCheckpoint(path, 10); err != nil {
+			t.Fatalf("WriteCheckpoint: %v", err)
+		}
+		got, err := ResolveBackfillStart(context.Background(), fakeBlockNumberer{head: 100}, 25, path, 0)
+		if err != nil {
+			t.Fatalf("ResolveBackfillStart: %v", err)
+		}
+		if got != 25 {
+			t.Fatalf("start = %d, want 25", got)
+		}
+	})
+
+	t.Run("max backfill blocks caps stale start", func(t *testing.T) {
+		got, err := ResolveBackfillStart(context.Background(), fakeBlockNumberer{head: 100}, 1, "", 10)
+		if err != nil {
+			t.Fatalf("ResolveBackfillStart: %v", err)
+		}
+		if got != 91 {
+			t.Fatalf("start = %d, want 91", got)
 		}
 	})
 }

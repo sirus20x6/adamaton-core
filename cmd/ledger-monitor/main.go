@@ -34,6 +34,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/sirus20x6/adamaton-core/p2p/eth"
+	"github.com/sirus20x6/adamaton-core/p2p/eth/eventindexer"
 	"github.com/sirus20x6/adamaton-core/p2p/eth/ledgermonitor"
 )
 
@@ -63,6 +64,8 @@ type fileConfig struct {
 	RegistryAddress    string `yaml:"registry_address,omitempty"`
 	HTTPAddr           string `yaml:"http_addr,omitempty"`
 	HealthPollInterval string `yaml:"health_poll_interval,omitempty"`
+	CheckpointFile     string `yaml:"checkpoint_file,omitempty"`
+	MaxBackfillBlocks  uint64 `yaml:"max_backfill_blocks,omitempty"`
 }
 
 // resolvedConfig is the merged result of file + flags after validation.
@@ -76,6 +79,8 @@ type resolvedConfig struct {
 	registryAddress    common.Address
 	httpAddr           string
 	healthPollInterval time.Duration
+	checkpointFile     string
+	maxBackfillBlocks  uint64
 }
 
 func main() {
@@ -102,6 +107,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		httpAddr           string
 		healthPollInterval time.Duration
 		fromBlock          uint64
+		checkpointFile     string
+		maxBackfillBlocks  uint64
 	)
 	fs.StringVar(&configPath, "config", "", "path to YAML config file (optional; flags override file values)")
 	fs.StringVar(&rpc, "rpc", "", "RPC URL (required unless set in --config)")
@@ -114,6 +121,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&httpAddr, "http-addr", defaultHTTPAddr, "HTTP listen address for /health, /stakes, /jobs, /metrics")
 	fs.DurationVar(&healthPollInterval, "health-poll-interval", defaultHealthPollInterval, "interval between Monitor.HealthCheck calls")
 	fs.Uint64Var(&fromBlock, "from-block", 0, "if >0, replay Ledger events from this block via FilterLogs before subscribing (use after daemon restart to bootstrap recent state)")
+	fs.StringVar(&checkpointFile, "checkpoint-file", "", "path to persist the next backfill block after successful chunks")
+	fs.Uint64Var(&maxBackfillBlocks, "max-backfill-blocks", 0, "maximum blocks to backfill on startup; 0 means no cap")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -122,7 +131,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	cfg, err := resolveConfig(configPath, fs, rpc, backfillRPC, chainID, ledgerAddr, auditAddr, federationAddr, registryAddr, httpAddr, healthPollInterval)
+	cfg, err := resolveConfig(configPath, fs, rpc, backfillRPC, chainID, ledgerAddr, auditAddr, federationAddr, registryAddr, httpAddr, healthPollInterval, checkpointFile, maxBackfillBlocks)
 	if err != nil {
 		fmt.Fprintf(stderr, "config error: %v\n", err)
 		return exitConfig
@@ -147,7 +156,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer client.Close()
 
 	monitor := ledgermonitor.New(client)
-	if fromBlock > 0 {
+	if fromBlock > 0 || cfg.checkpointFile != "" {
 		backfillClient := client
 		if cfg.backfillRPC != cfg.rpc {
 			backfillClient, err = eth.NewClient(ctx, cfg.backfillRPC, big.NewInt(cfg.chainID), eth.ContractAddresses{
@@ -162,10 +171,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 			defer backfillClient.Close()
 		}
-		logger.Printf("backfill: replaying Ledger events from block %d", fromBlock)
-		if err := monitor.BackfillFromClient(ctx, backfillClient, fromBlock); err != nil {
-			logger.Printf("monitor backfill: %v", err)
+		startBlock, err := eventindexer.ResolveBackfillStart(ctx, backfillClient.RPC(), fromBlock, cfg.checkpointFile, cfg.maxBackfillBlocks)
+		if err != nil {
+			logger.Printf("resolve backfill start: %v", err)
 			return exitRuntime
+		}
+		if startBlock > 0 {
+			backfillCtx := eventindexer.WithBackfillCheckpoint(ctx, cfg.checkpointFile)
+			logger.Printf("backfill: replaying Ledger events from block %d", startBlock)
+			if err := monitor.BackfillFromClient(backfillCtx, backfillClient, startBlock); err != nil {
+				logger.Printf("monitor backfill: %v", err)
+				return exitRuntime
+			}
 		}
 	}
 	if err := monitor.Start(ctx); err != nil {
@@ -273,8 +290,8 @@ func runHealthCheck(ctx context.Context, m *ledgermonitor.Monitor, logger *log.L
 // none in this binary, but the key omission pattern is preserved for
 // future flags).
 func logStartupConfig(logger *log.Logger, cfg *resolvedConfig) {
-	logger.Printf("starting; rpc=%s backfill_rpc=%s chain_id=%d http_addr=%s health_poll=%s",
-		cfg.rpc, backfillRPCMode(cfg), cfg.chainID, cfg.httpAddr, cfg.healthPollInterval)
+	logger.Printf("starting; rpc=%s backfill_rpc=%s chain_id=%d http_addr=%s health_poll=%s checkpoint_file=%s max_backfill_blocks=%d",
+		cfg.rpc, backfillRPCMode(cfg), cfg.chainID, cfg.httpAddr, cfg.healthPollInterval, cfg.checkpointFile, cfg.maxBackfillBlocks)
 	logger.Printf("contracts: ledger=%s audit=%s federation=%s registry=%s",
 		cfg.ledgerAddress.Hex(),
 		addrOrDash(cfg.auditAddress),
@@ -308,6 +325,8 @@ func resolveConfig(
 	ledgerAddr, auditAddr, federationAddr, registryAddr string,
 	httpAddr string,
 	healthPollInterval time.Duration,
+	checkpointFile string,
+	maxBackfillBlocks uint64,
 ) (*resolvedConfig, error) {
 	var fc fileConfig
 	if configPath != "" {
@@ -332,6 +351,8 @@ func resolveConfig(
 		chainID:            fc.ChainID,
 		httpAddr:           fc.HTTPAddr,
 		healthPollInterval: defaultHealthPollInterval,
+		checkpointFile:     fc.CheckpointFile,
+		maxBackfillBlocks:  fc.MaxBackfillBlocks,
 	}
 	if setFlags["rpc"] || final.rpc == "" {
 		final.rpc = rpc
@@ -354,6 +375,12 @@ func resolveConfig(
 	}
 	if setFlags["health-poll-interval"] {
 		final.healthPollInterval = healthPollInterval
+	}
+	if setFlags["checkpoint-file"] || final.checkpointFile == "" {
+		final.checkpointFile = checkpointFile
+	}
+	if setFlags["max-backfill-blocks"] {
+		final.maxBackfillBlocks = maxBackfillBlocks
 	}
 
 	// Addresses: pick from flag if set, else file.
