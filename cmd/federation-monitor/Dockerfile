@@ -13,6 +13,7 @@ COPY deepresearch ./deepresearch
 COPY delegator ./delegator
 COPY evolve ./evolve
 COPY platform ./platform
+COPY ztok ./ztok
 
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags='-s -w' \
