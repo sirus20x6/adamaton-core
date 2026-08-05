@@ -70,6 +70,33 @@ func TestBackfillChunks(t *testing.T) {
 			t.Fatalf("error = %q, want substring %q", got, want)
 		}
 	})
+
+	t.Run("shrinks chunk on visit error", func(t *testing.T) {
+		errBoom := errors.New("boom")
+		var got [][2]uint64
+		err := BackfillChunks(context.Background(), fakeBlockNumberer{head: DefaultBackfillChunkSize + 10}, 1, func(opts *bind.FilterOpts) error {
+			if opts.End == nil {
+				return fmt.Errorf("End is nil")
+			}
+			got = append(got, [2]uint64{opts.Start, *opts.End})
+			if opts.Start == 1 && *opts.End == DefaultBackfillChunkSize {
+				return errBoom
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("BackfillChunks: %v", err)
+		}
+		want := [][2]uint64{
+			{1, DefaultBackfillChunkSize},
+			{1, DefaultBackfillChunkSize / 2},
+			{DefaultBackfillChunkSize/2 + 1, DefaultBackfillChunkSize},
+			{DefaultBackfillChunkSize + 1, DefaultBackfillChunkSize + 10},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("ranges = %v, want %v", got, want)
+		}
+	})
 }
 
 func collectBackfillChunks(t *testing.T, from, head uint64) [][2]uint64 {
