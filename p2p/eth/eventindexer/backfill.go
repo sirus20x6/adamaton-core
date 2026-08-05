@@ -7,9 +7,11 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 )
 
-// DefaultBackfillChunkSize stays below public Sepolia RPC providers' common
-// 50k-block eth_getLogs limit.
-const DefaultBackfillChunkSize uint64 = 49_000
+// DefaultBackfillChunkSize stays comfortably below public Sepolia RPC
+// providers' eth_getLogs range caps and timeout thresholds.
+const DefaultBackfillChunkSize uint64 = 5_000
+
+const minBackfillChunkSize uint64 = 250
 
 type blockNumberer interface {
 	BlockNumber(context.Context) (uint64, error)
@@ -27,13 +29,20 @@ func BackfillChunks(ctx context.Context, rpc blockNumberer, fromBlock uint64, vi
 	if fromBlock > head {
 		return nil
 	}
-	for start := fromBlock; start <= head; {
-		end := start + DefaultBackfillChunkSize - 1
+	for start, chunkSize := fromBlock, DefaultBackfillChunkSize; start <= head; {
+		end := start + chunkSize - 1
 		if end < start || end > head {
 			end = head
 		}
 		opts := &bind.FilterOpts{Start: start, End: &end, Context: ctx}
 		if err := visit(opts); err != nil {
+			if chunkSize > minBackfillChunkSize {
+				chunkSize /= 2
+				if chunkSize < minBackfillChunkSize {
+					chunkSize = minBackfillChunkSize
+				}
+				continue
+			}
 			return fmt.Errorf("blocks %d-%d: %w", start, end, err)
 		}
 		if end == head {
